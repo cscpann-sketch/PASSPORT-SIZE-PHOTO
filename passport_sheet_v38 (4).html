@@ -1,0 +1,3332 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>6-Photo Passport Sheet Maker — AI BG Remove v38</title>
+<script type="module">
+  import { AutoProcessor, AutoModel, RawImage } from 'https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2/dist/transformers.min.js';
+
+  window._psRawImage = RawImage;
+  window._psProcessor = null;
+  window._psModel = null;
+  window._psReady = false;
+  window._psLoading = false;
+
+  window._psLoad = async function(cb) {
+    if (window._psReady) return;
+    if (window._psLoading) {
+      while (window._psLoading) await new Promise(r => setTimeout(r, 300));
+      return;
+    }
+    window._psLoading = true;
+    try {
+      cb && cb(15, '📥 Processor load ho raha hai...');
+      window._psProcessor = await AutoProcessor.from_pretrained('briaai/RMBG-1.4');
+      cb && cb(55, '📥 RMBG-1.4 model load ho raha hai...');
+      window._psModel = await AutoModel.from_pretrained('briaai/RMBG-1.4', { device: 'wasm' });
+      window._psReady = true;
+      cb && cb(100, '✅ Model ready!');
+    } finally {
+      window._psLoading = false;
+    }
+  };
+
+  window._psRemoveBg = async function(imgEl) {
+    const RawImg = window._psRawImage;
+    // Draw to canvas → dataURL → RawImage
+    const c = document.createElement('canvas');
+    c.width = imgEl.width; c.height = imgEl.height;
+    c.getContext('2d').drawImage(imgEl, 0, 0);
+    const image = await RawImg.fromURL(c.toDataURL('image/png'));
+
+    // Process
+    const { pixel_values } = await window._psProcessor(image);
+
+    // Model forward pass
+    const { output } = await window._psModel({ input: pixel_values });
+
+    // output[0] shape: [1, 1, H, W] — squeeze to 2D float32 [H, W]
+    const mask = output[0];
+    let t = mask;
+    while (t.dims.length > 2) t = t.squeeze(0);
+    // t is now [H, W] float32 (values 0.0–1.0)
+    const maskH = t.dims[0];
+    const maskW = t.dims[1];
+    const floatData = t.data; // Float32Array
+
+    // Convert float32 → uint8 (RawImage.fromTensor only supports uint8)
+    const uint8Data = new Uint8ClampedArray(maskH * maskW);
+    for (let i = 0; i < floatData.length; i++) {
+      uint8Data[i] = Math.round(floatData[i] * 255);
+    }
+    // Build grayscale RawImage manually: RawImage(data, width, height, channels=1)
+    const maskRaw = new RawImg(uint8Data, maskW, maskH, 1);
+
+    // Resize mask to original image size
+    const maskImg = await maskRaw.resize(imgEl.width, imgEl.height);
+
+    // Apply alpha mask to original pixels
+    const out = document.createElement('canvas');
+    out.width = imgEl.width; out.height = imgEl.height;
+    const ctx = out.getContext('2d');
+    ctx.drawImage(imgEl, 0, 0);
+    const idata = ctx.getImageData(0, 0, out.width, out.height);
+    const px = idata.data;
+    const md = maskImg.data; // Uint8ClampedArray, grayscale or RGBA
+
+    const isRGBA = md.length === out.width * out.height * 4;
+    for (let i = 0; i < out.width * out.height; i++) {
+      px[i * 4 + 3] = isRGBA ? md[i * 4] : md[i];
+    }
+    ctx.putImageData(idata, 0, 0);
+
+    // Return as HTMLImageElement
+    return new Promise((res, rej) => {
+      const img = new Image();
+      img.onload = () => res(img);
+      img.onerror = rej;
+      img.src = out.toDataURL('image/png');
+    });
+  };
+
+  console.log('[PS BG] @xenova/transformers v2 ready ✅');
+</script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Baloo+2:wght@400;600;700;800&family=Noto+Sans:wght@400;500;600&display=swap');
+
+  :root {
+    --bg: #0f1117;
+    --bg2: #1a1d2e;
+    --bg3: #252840;
+    --card: #1e2133;
+    --card2: #252840;
+    --border: #2e3250;
+    --accent: #4f8ef7;
+    --accent2: #a78bfa;
+    --success: #34d399;
+    --warning: #fbbf24;
+    --danger: #f87171;
+    --text: #f1f5f9;
+    --text2: #94a3b8;
+    --glow: 0 0 20px rgba(79,142,247,0.3);
+  }
+
+  /* ── GRAY THEME ── */
+  body.theme-gray {
+    --bg: #1a1a1a;
+    --bg2: #242424;
+    --bg3: #2e2e2e;
+    --card: #222222;
+    --card2: #2e2e2e;
+    --border: #3a3a3a;
+    --accent: #5b9cf6;
+    --accent2: #b39dfa;
+    --success: #34d399;
+    --warning: #fbbf24;
+    --danger: #f87171;
+    --text: #e8e8e8;
+    --text2: #9a9a9a;
+  }
+  body.theme-gray .card {
+    background: linear-gradient(160deg,#282828,#202020) !important;
+    border: 1px solid rgba(100,100,100,0.3) !important;
+    box-shadow: none !important;
+  }
+  body.theme-gray header {
+    background: linear-gradient(180deg,#2a2a2a 0%,#202020 100%) !important;
+  }
+
+  /* ── 70% WHITE THEME ── */
+  body.theme-white {
+    --bg: #f5f5f5;
+    --bg2: #ebebeb;
+    --bg3: #e0e0e0;
+    --card: #f0f0f0;
+    --card2: #e8e8e8;
+    --border: #cccccc;
+    --accent: #2563eb;
+    --accent2: #7c3aed;
+    --success: #059669;
+    --warning: #d97706;
+    --danger: #dc2626;
+    --text: #1e1e2e;
+    --text2: #555577;
+    --glow: 0 0 20px rgba(37,99,235,0.15);
+  }
+  body.theme-white {
+    background-image: radial-gradient(ellipse at 20% 20%, rgba(37,99,235,0.05) 0%, transparent 50%),
+                      radial-gradient(ellipse at 80% 80%, rgba(124,58,237,0.04) 0%, transparent 50%);
+  }
+  body.theme-white .card {
+    background: linear-gradient(160deg,#f8f8f8,#eeeeee) !important;
+    border: 1px solid rgba(150,150,180,0.35) !important;
+    box-shadow: none !important;
+  }
+  body.theme-white .card:hover {
+    box-shadow: none !important;
+  }
+  body.theme-white header {
+    background: linear-gradient(180deg,#eeeeee 0%,#e5e5e5 100%) !important;
+    box-shadow: 0 2px 12px rgba(0,0,0,0.10) !important;
+  }
+  body.theme-white .preview-toolbar {
+    background: linear-gradient(180deg,#eeeeee 0%,#e8e8e8 100%) !important;
+  }
+  body.theme-white .drop-zone {
+    background: linear-gradient(145deg,#f0f0f0,#e8e8e8) !important;
+  }
+  body.theme-white .btn-ghost {
+    background: linear-gradient(180deg,#e0e0e0 0%,#d5d5d5 100%) !important;
+    color: #333 !important;
+  }
+  body.theme-white .tb-btn {
+    background: linear-gradient(180deg,#e0e0e0 0%,#d5d5d5 100%) !important;
+    color: #333 !important;
+  }
+  body.theme-white .tb-btn:hover { border-color: var(--accent) !important; color: var(--accent) !important; }
+  body.theme-white .tb-btn.active { background: var(--accent) !important; color: #fff !important; }
+  body.theme-white .sidebar::-webkit-scrollbar-thumb { background: linear-gradient(180deg,var(--accent2),var(--accent)); }
+  body.theme-white .status-bar { background: rgba(0,0,0,0.06); }
+  body.theme-white #previewCanvas { box-shadow: 0 2px 20px rgba(255,255,255,0) !important; }
+
+  /* ── THEME SWITCHER STYLES ── */
+  .theme-switcher {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    background: rgba(255,255,255,0.06);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 3px 5px;
+  }
+  .theme-switcher-label {
+    font-size: 0.65rem;
+    color: var(--text2);
+    font-weight: 600;
+    padding: 0 4px;
+    white-space: nowrap;
+  }
+  .theme-btn {
+    width: 22px;
+    height: 22px;
+    border-radius: 5px;
+    border: 2px solid transparent;
+    cursor: pointer;
+    transition: all 0.15s;
+    position: relative;
+    flex-shrink: 0;
+  }
+  .theme-btn:hover { transform: scale(1.15); }
+  .theme-btn.active { border-color: var(--accent) !important; box-shadow: 0 0 0 2px rgba(79,142,247,0.4); }
+  .theme-btn-dark  { background: linear-gradient(135deg,#1a1d2e,#0f1117); border-color: #2e3250; }
+  .theme-btn-gray  { background: linear-gradient(135deg,#2e2e2e,#1a1a1a); border-color: #3a3a3a; }
+  .theme-btn-white { background: linear-gradient(135deg,#f5f5f5,#e0e0e0); border-color: #cccccc; }
+  .theme-btn[title]::after {
+    content: attr(title);
+    position: absolute;
+    bottom: -22px;
+    left: 50%;
+    transform: translateX(-50%);
+    font-size: 0.6rem;
+    white-space: nowrap;
+    background: rgba(0,0,0,0.75);
+    color: #fff;
+    padding: 2px 5px;
+    border-radius: 3px;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.15s;
+    z-index: 999;
+  }
+  .theme-btn:hover::after { opacity: 1; }
+
+  * { margin:0; padding:0; box-sizing:border-box; }
+
+  body {
+    font-family: 'Noto Sans', sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+    background-image: radial-gradient(ellipse at 20% 20%, rgba(79,142,247,0.08) 0%, transparent 50%),
+                      radial-gradient(ellipse at 80% 80%, rgba(167,139,250,0.06) 0%, transparent 50%);
+  }
+
+  header {
+    background: var(--bg2);
+    border-bottom: 1px solid var(--border);
+    padding: 14px 24px;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    box-shadow: 0 2px 20px rgba(0,0,0,0.4);
+    position: sticky; top: 0; z-index: 100;
+  }
+  header .logo {
+    font-family: 'Baloo 2', cursive;
+    font-size: 1.4rem;
+    font-weight: 800;
+    background: linear-gradient(135deg, var(--accent), var(--accent2));
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-clip: text;
+  }
+  header .version {
+    background: rgba(79,142,247,0.15);
+    border: 1px solid rgba(79,142,247,0.3);
+    color: var(--accent);
+    font-size: 0.7rem;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 20px;
+    letter-spacing: 0.5px;
+  }
+  header .spacer { flex: 1; }
+
+  .header-bg-btn {
+    background: rgba(167,139,250,0.2);
+    border: 1px solid rgba(167,139,250,0.5);
+    color: var(--accent2);
+    padding: 6px 14px;
+    border-radius: 6px;
+    font-size: 0.75rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+  .header-bg-btn:hover {
+    background: rgba(167,139,250,0.3);
+    border-color: var(--accent2);
+  }
+
+  /* PREVIEW PANEL */
+  .preview-modal {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.8);
+    z-index: 9999;
+    align-items: center;
+    justify-content: center;
+  }
+  .preview-modal.show {
+    display: flex;
+  }
+  .preview-modal-content {
+    position: relative;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 20px;
+    max-width: 85vw;
+    max-height: 85vh;
+    overflow: auto;
+  }
+  .preview-modal-close {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    background: var(--bg3);
+    border: 1px solid var(--border);
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    font-size: 18px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .preview-modal-close:hover {
+    background: var(--border);
+  }
+  .preview-modal-img {
+    max-width: 100%;
+    max-height: 600px;
+    object-fit: contain;
+  }
+
+  /* ══ SCROLLBAR ══ */
+  .sidebar::-webkit-scrollbar { width:5px; }
+  .sidebar::-webkit-scrollbar-track { background:rgba(0,0,0,0.2); border-radius:3px; }
+  .sidebar::-webkit-scrollbar-thumb { background:linear-gradient(180deg,var(--accent2),var(--accent)); border-radius:3px; }
+
+  /* ══════════════════════════
+     CROP MODAL — FREE RESIZE
+  ══════════════════════════ */
+  /* Overlay wrapper for canvas + handles */
+  #cropCanvasWrap {
+    position: relative;
+    display: inline-block;
+    line-height: 0;
+  }
+
+  /* The selection overlay div — drawn on top of canvas */
+  #cropOverlay {
+    position: absolute;
+    border: 2px solid #00e5ff;
+    box-shadow: 0 0 0 9999px rgba(0,0,0,0.48);
+    cursor: move;
+    display: none;
+    box-sizing: border-box;
+  }
+  /* Corner handles on the overlay */
+  #cropOverlay .ch {
+    position: absolute;
+    width: 14px; height: 14px;
+    background: #fff;
+    border: 2px solid var(--accent);
+    border-radius: 3px;
+    box-shadow: 0 2px 6px rgba(0,0,0,0.6);
+    z-index: 2;
+  }
+  #cropOverlay .ch-tl { top:-7px; left:-7px; cursor:nwse-resize; }
+  #cropOverlay .ch-tr { top:-7px; right:-7px; cursor:nesw-resize; }
+  #cropOverlay .ch-bl { bottom:-7px; left:-7px; cursor:nesw-resize; }
+  #cropOverlay .ch-br { bottom:-7px; right:-7px; cursor:nwse-resize; }
+  /* Edge handles */
+  #cropOverlay .ch-t { top:-5px; left:calc(50% - 5px); cursor:n-resize; width:10px;height:10px;border-radius:2px; }
+  #cropOverlay .ch-b { bottom:-5px; left:calc(50% - 5px); cursor:s-resize; width:10px;height:10px;border-radius:2px; }
+  #cropOverlay .ch-l { left:-5px; top:calc(50% - 5px); cursor:w-resize; width:10px;height:10px;border-radius:2px; }
+  #cropOverlay .ch-r { right:-5px; top:calc(50% - 5px); cursor:e-resize; width:10px;height:10px;border-radius:2px; }
+
+  /* Grid lines inside selection */
+  #cropOverlay::before {
+    content:'';
+    position:absolute;
+    inset:0;
+    background:
+      linear-gradient(rgba(0,0,0,0.85) 3px,transparent 3px) 0 33.3%/100% 33.4%,
+      linear-gradient(90deg,rgba(0,0,0,0.85) 3px,transparent 3px) 33.3% 0/33.4% 100%;
+    pointer-events:none;
+  }
+
+  /* Crop size badge */
+  .crop-info-bar {
+    display:flex; align-items:center; justify-content:space-between;
+    margin-top:10px; padding:6px 10px;
+    background:linear-gradient(145deg,#1e2133,#191c2e);
+    border:1px solid rgba(79,142,247,0.2);
+    border-radius:8px;
+    font-size:0.75rem;
+  }
+  .crop-size-badge {
+    color:var(--accent); font-weight:700; letter-spacing:0.3px;
+  }
+  .crop-hint-txt {
+    color:var(--text2); font-size:0.7rem;
+  }
+  .crop-aspect-toggle {
+    display:flex; align-items:center; gap:5px; font-size:0.7rem; color:var(--text2); cursor:pointer;
+  }
+  .crop-aspect-toggle input { accent-color:var(--accent); cursor:pointer; }
+
+  .api-key-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background: var(--bg3);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 6px 12px;
+  }
+  .api-key-row label { font-size: 0.75rem; color: var(--text2); white-space: nowrap; }
+  .api-key-row input {
+    background: transparent;
+    border: none;
+    color: var(--text);
+    font-size: 0.8rem;
+    outline: none;
+    width: 200px;
+  }
+
+  .main-layout {
+    display: grid;
+    grid-template-columns: 40% 60%;
+    gap: 0;
+    height: calc(100vh - 57px);
+    overflow: hidden;
+  }
+
+  /* SIDEBAR */
+  .sidebar {
+    background: var(--bg2);
+    border-right: 1px solid var(--border);
+    overflow-y: auto;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .sidebar::-webkit-scrollbar { width: 4px; }
+  .sidebar::-webkit-scrollbar-track { background: transparent; }
+  .sidebar::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+
+  .section-title {
+    font-family: 'Baloo 2', cursive;
+    font-size: 0.8rem;
+    font-weight: 700;
+    color: var(--text2);
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    margin-bottom: 4px;
+  }
+
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 12px;
+  }
+
+  /* DROP ZONE */
+  .drop-zone {
+    border: 2px dashed var(--border);
+    border-radius: 10px;
+    padding: 20px 12px;
+    text-align: center;
+    cursor: pointer;
+    transition: all 0.2s;
+    position: relative;
+    overflow: hidden;
+  }
+  .drop-zone:hover, .drop-zone.dragover {
+    border-color: var(--accent);
+    background: rgba(79,142,247,0.06);
+  }
+  .drop-zone .icon { font-size: 1.8rem; margin-bottom: 6px; display: block; }
+  .drop-zone .label { font-size: 0.8rem; color: var(--text2); }
+  .drop-zone .sublabel { font-size: 0.7rem; color: var(--text2); margin-top: 3px; opacity: 0.7; }
+  .drop-zone input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%; }
+  .drop-zone .thumb-wrap {
+    position: absolute; inset: 0;
+    display: flex; align-items: center; justify-content: center;
+    background: var(--card);
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  .drop-zone .thumb-wrap img { width: 100%; height: 100%; object-fit: contain; background: var(--card); }
+
+  .photo-slots {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+  .photo-slot { display: flex; flex-direction: column; gap: 6px; }
+  .photo-slot .slot-label {
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: var(--text2);
+  }
+
+  /* BUTTONS */
+  .btn {
+    width: 100%;
+    padding: 8px 10px;
+    border: none;
+    border-radius: 7px;
+    font-family: 'Noto Sans', sans-serif;
+    font-size: 0.78rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+  }
+  .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+  .btn-primary { background: var(--accent); color: #fff; }
+  .btn-primary:hover:not(:disabled) { background: #3b7de8; transform: translateY(-1px); }
+  .btn-purple { background: var(--accent2); color: #fff; }
+  .btn-purple:hover:not(:disabled) { background: #8b72e8; transform: translateY(-1px); }
+  .btn-success { background: var(--success); color: #052e16; }
+  .btn-success:hover:not(:disabled) { background: #2cbf87; }
+  .btn-warning { background: var(--warning); color: #000; }
+  .btn-ghost { background: var(--bg3); color: var(--text); border: 1px solid var(--border); }
+  .btn-ghost:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+  .btn-sm { padding: 5px 8px; font-size: 0.72rem; }
+  .btn-danger-ghost { background: transparent; color: var(--danger); border: 1px solid rgba(248,113,113,0.3); }
+  .btn-danger-ghost:hover:not(:disabled) { background: rgba(248,113,113,0.1); }
+
+  /* FORM CONTROLS */
+  .field-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  .field-row label { font-size: 0.75rem; color: var(--text2); min-width: 90px; }
+  .field-row input[type="number"] {
+    background: var(--bg3);
+    border: 1px solid var(--border);
+    color: var(--text);
+    border-radius: 6px;
+    padding: 4px 8px;
+    font-size: 0.8rem;
+    width: 70px;
+    outline: none;
+    transition: border 0.15s;
+  }
+  .field-row input[type="number"]:focus { border-color: var(--accent); }
+  .field-row input[type="color"] {
+    background: var(--bg3);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    width: 38px; height: 28px;
+    cursor: pointer;
+    padding: 2px;
+  }
+  .toggle-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 6px;
+  }
+  .toggle-row label { font-size: 0.78rem; color: var(--text); cursor: pointer; }
+  .toggle { cursor: pointer; accent-color: var(--accent); width: 15px; height: 15px; }
+
+  /* AI STATUS */
+  .ai-status {
+    font-size: 0.72rem;
+    padding: 4px 8px;
+    border-radius: 5px;
+    text-align: center;
+    display: none;
+    margin-top: 4px;
+  }
+  .ai-status.info { background: rgba(79,142,247,0.12); color: var(--accent); display: block; }
+  .ai-status.success { background: rgba(52,211,153,0.12); color: var(--success); display: block; }
+  .ai-status.error { background: rgba(248,113,113,0.12); color: var(--danger); display: block; }
+
+  /* BACKGROUND MODE */
+  .bg-modes {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    margin-bottom: 8px;
+  }
+  .bg-mode-btn {
+    padding: 4px 10px;
+    border-radius: 6px;
+    font-size: 0.72rem;
+    font-weight: 600;
+    cursor: pointer;
+    border: 1px solid var(--border);
+    background: var(--bg3);
+    color: var(--text2);
+    transition: all 0.15s;
+  }
+  .bg-mode-btn.active { border-color: var(--accent); background: rgba(79,142,247,0.15); color: var(--accent); }
+
+  /* ROW COUNTS */
+  .row-count-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .row-count-item label { font-size: 0.72rem; color: var(--text2); display: block; margin-bottom: 3px; }
+  .row-count-item input {
+    background: var(--bg3);
+    border: 1px solid var(--border);
+    color: var(--text);
+    border-radius: 6px;
+    padding: 4px 8px;
+    font-size: 0.9rem;
+    font-weight: 700;
+    width: 100%;
+    text-align: center;
+    outline: none;
+  }
+  .row-count-item input:focus { border-color: var(--accent); }
+
+  /* SAVE BUTTONS */
+  .save-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    gap: 6px;
+  }
+
+  /* PREVIEW AREA */
+  .preview-area {
+    display: flex;
+    flex-direction: column;
+    background: var(--bg);
+    overflow: hidden;
+    min-height: 0;
+  }
+
+  .preview-toolbar {
+    background: var(--bg2);
+    border-bottom: 1px solid var(--border);
+    padding: 10px 16px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .preview-toolbar .tb-group {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .tb-btn {
+    padding: 5px 12px;
+    border-radius: 6px;
+    font-size: 0.75rem;
+    font-weight: 600;
+    cursor: pointer;
+    border: 1px solid var(--border);
+    background: var(--bg3);
+    color: var(--text2);
+    transition: all 0.15s;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .tb-btn:hover { border-color: var(--accent); color: var(--accent); }
+  .tb-btn.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .tb-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+  .tb-sep { width: 1px; height: 24px; background: var(--border); margin: 0 4px; }
+  .tb-spacer { flex: 1; }
+
+  .status-bar {
+    font-size: 0.75rem;
+    color: var(--text2);
+    padding: 3px 12px;
+    background: rgba(0,0,0,0.2);
+    border-radius: 6px;
+    max-width: 340px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .canvas-wrap {
+    flex: 1;
+    overflow: auto;
+    display: flex;
+    align-items: flex-start;
+    justify-content: flex-start;
+    padding: 20px;
+    position: relative;
+    min-height: 0;
+  }
+
+  .canvas-wrap-inner {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 100%;
+    min-height: 100%;
+  }
+
+  #previewCanvas {
+    border-radius: 4px;
+    box-shadow: 0 4px 40px rgba(255,255,255,0);
+    cursor: grab;
+    max-width: 100%;
+    display: block;
+  }
+  #previewCanvas:active { cursor: grabbing; }
+
+  .empty-state {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    opacity: 0.4;
+    text-align: center;
+  }
+  .empty-state .big-icon { font-size: 4rem; }
+  .empty-state p { font-size: 0.9rem; color: var(--text2); }
+
+  /* PROGRESS */
+  .progress-bar-wrap {
+    height: 3px;
+    background: var(--bg3);
+    overflow: hidden;
+    display: none;
+  }
+  .progress-bar-inner {
+    height: 100%;
+    width: 30%;
+    background: linear-gradient(90deg, var(--accent), var(--accent2));
+    animation: progress-anim 1.2s ease-in-out infinite;
+  }
+  @keyframes progress-anim {
+    0% { transform: translateX(-100%); }
+    100% { transform: translateX(400%); }
+  }
+
+  /* CROP MODAL */
+  .modal-overlay {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.8);
+    z-index: 999;
+    align-items: center;
+    justify-content: center;
+  }
+  .modal-overlay.open { display: flex; }
+  
+  .modal {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 0;
+    max-width: 90vw;
+    max-height: 90vh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    box-shadow: 0 20px 60px rgba(0,0,0,0.6);
+    min-width: 520px;
+  }
+  .modal-header {
+    padding: 14px 18px;
+    background: var(--bg2);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-family: 'Baloo 2', cursive;
+    font-weight: 700;
+    font-size: 1rem;
+  }
+  .modal-body { flex: 1; overflow: auto; padding: 16px; }
+  .modal-footer {
+    padding: 12px 18px;
+    background: var(--bg2);
+    border-top: 1px solid var(--border);
+    display: flex;
+    gap: 8px;
+  }
+  .modal-footer .btn { width: auto; flex: 1; }
+
+  #cropCanvas {
+    cursor: crosshair;
+    display: block;
+    max-width: 100%;
+    border-radius: 4px;
+    box-shadow: 0 4px 20px rgba(0,0,0,0.5);
+  }
+
+  /* AI GENERATE SECTION */
+  .ai-gen-section {
+    margin-top: 4px;
+  }
+  .ai-gen-section textarea {
+    width: 100%;
+    background: var(--bg3);
+    border: 1px solid var(--border);
+    color: var(--text);
+    border-radius: 8px;
+    padding: 8px;
+    font-size: 0.78rem;
+    font-family: 'Noto Sans', sans-serif;
+    resize: vertical;
+    min-height: 60px;
+    outline: none;
+    margin-bottom: 6px;
+    transition: border 0.15s;
+  }
+  .ai-gen-section textarea:focus { border-color: var(--accent); }
+
+  /* PS BG Remove Loading Overlay */
+  .ps-loading-overlay {
+    position: fixed; inset: 0;
+    background: rgba(10,11,18,0.92);
+    z-index: 9999;
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 18px;
+    backdrop-filter: blur(6px);
+  }
+  .ps-loading-overlay.show { display: flex; }
+  .ps-loading-logo {
+    font-family: 'Baloo 2', cursive;
+    font-size: 1.4rem;
+    font-weight: 800;
+    background: linear-gradient(135deg, #6366f1, #a855f7, #ec4899);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-clip: text;
+    letter-spacing: 1px;
+  }
+  .ps-loading-bar-wrap {
+    width: 280px;
+    height: 4px;
+    background: rgba(255,255,255,0.1);
+    border-radius: 4px;
+    overflow: hidden;
+  }
+  .ps-loading-bar {
+    height: 100%;
+    width: 0%;
+    background: linear-gradient(90deg, #6366f1, #a855f7, #ec4899);
+    border-radius: 4px;
+    transition: width 0.4s ease;
+  }
+  .ps-loading-msg {
+    font-size: 0.82rem;
+    color: rgba(255,255,255,0.7);
+    text-align: center;
+    max-width: 260px;
+    line-height: 1.5;
+  }
+  .ps-loading-wait {
+    font-size: 1.1rem;
+    font-weight: 700;
+    color: rgba(255,255,255,0.9);
+    letter-spacing: 1px;
+    animation: pulse-wait 1.4s ease-in-out infinite;
+  }
+  @keyframes pulse-wait {
+    0%, 100% { opacity: 0.6; }
+    50% { opacity: 1; }
+  }
+  .ps-loading-timer {
+    font-size: 0.88rem;
+    font-weight: 600;
+    color: #a855f7;
+    letter-spacing: 0.5px;
+    font-variant-numeric: tabular-nums;
+  }
+  .ps-loading-sub {
+    font-size: 0.7rem;
+    color: rgba(255,255,255,0.35);
+  }
+  .ps-spinner-ring {
+    width: 52px; height: 52px;
+    border: 3px solid rgba(255,255,255,0.1);
+    border-top: 3px solid #a855f7;
+    border-right: 3px solid #6366f1;
+    border-radius: 50%;
+    animation: spin 0.9s linear infinite;
+  }
+  .spinner {
+    display: inline-block;
+    width: 14px; height: 14px;
+    border: 2px solid rgba(255,255,255,0.3);
+    border-top-color: #fff;
+    border-radius: 50%;
+    animation: spin 0.7s linear infinite;
+    vertical-align: middle;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* Zoom controls */
+  .zoom-controls {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .zoom-val {
+    font-size: 0.75rem;
+    color: var(--text2);
+    min-width: 38px;
+    text-align: center;
+  }
+
+  .divider {
+    height: 1px;
+    background: var(--border);
+    margin: 2px 0;
+  }
+
+  /* Responsive */
+  @media (max-width: 900px) {
+    .main-layout { grid-template-columns: 1fr; height: auto; }
+    .sidebar { height: auto; border-right: none; border-bottom: 1px solid var(--border); }
+    .preview-area { height: 60vh; }
+    .photo-slots { grid-template-columns: 1fr 1fr; }
+    header .api-key-row input { width: 140px; }
+  }
+
+  /* ── Collapsible Cards ── */
+  .card-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    cursor: pointer;
+    user-select: none;
+    margin-bottom: 0;
+  }
+  .card-header:hover .card-toggle { color: var(--accent); }
+  .card-toggle {
+    font-size: 0.65rem;
+    color: var(--text2);
+    transition: transform 0.2s;
+    flex-shrink: 0;
+    margin-left: 6px;
+  }
+  .card-toggle.collapsed { transform: rotate(-90deg); }
+  .card-body {
+    overflow: hidden;
+    transition: max-height 0.4s ease, opacity 0.3s ease, margin-top 0.2s;
+    max-height: 2000px;
+    opacity: 1;
+    margin-top: 10px;
+  }
+  .card-body.collapsed {
+    max-height: 0 !important;
+    opacity: 0;
+    margin-top: 0;
+    pointer-events: none;
+  }
+
+  /* ── Save Defaults Button ── */
+  .btn-save-def {
+    background: linear-gradient(135deg,#0f766e,#0891b2);
+    color:#fff;
+    font-size:0.72rem;
+    padding:5px 10px;
+    border-radius:6px;
+    border:none;
+    cursor:pointer;
+    font-weight:700;
+    display:flex;align-items:center;gap:4px;
+    transition: opacity 0.15s;
+  }
+  .btn-save-def:hover { opacity:0.85; }
+
+  /* ── Print Styles ── */
+  @media print {
+    @page { size: A4; margin-top: 0; margin-bottom: 0; margin-left: 0; margin-right: 0.3cm; }
+    html, body {
+      background: #fff !important;
+      margin: 0 !important;
+      padding: 0 !important;
+      width: 210mm !important;
+      height: 297mm !important;
+      overflow: hidden !important;
+    }
+    header, .sidebar, .preview-toolbar, .ps-loading-overlay,
+    .modal-overlay, #atmToast, #passportToast,
+    .progress-bar-wrap { display: none !important; }
+    .main-layout {
+      display: block !important;
+      height: 297mm !important;
+      width: 100% !important;
+      overflow: hidden !important;
+      page-break-after: avoid !important;
+    }
+    .preview-area {
+      height: 297mm !important;
+      width: 100% !important;
+      background: #fff !important;
+      overflow: hidden !important;
+      page-break-inside: avoid !important;
+      page-break-after: avoid !important;
+    }
+    .canvas-wrap {
+      display: flex !important;
+      align-items: center !important;
+      justify-content: center !important;
+      overflow: hidden !important;
+      height: 297mm !important;
+      width: 100% !important;
+      padding: 0 !important;
+      border: none !important;
+      box-shadow: none !important;
+      outline: none !important;
+      page-break-inside: avoid !important;
+    }
+    .canvas-wrap-inner {
+      min-width: unset !important;
+      min-height: unset !important;
+    }
+    #previewCanvas {
+      max-width: 205mm !important;
+      max-height: 297mm !important;
+      width: auto !important;
+      height: auto !important;
+      box-shadow: 0 0 0 10px #fff !important;
+      border: none !important;
+      outline: none !important;
+      border-radius: 0 !important;
+      display: block !important;
+      page-break-inside: avoid !important;
+      page-break-before: avoid !important;
+      page-break-after: avoid !important;
+    }
+    #emptyState { display: none !important; }
+  }
+
+</style>
+</head>
+<body>
+
+<!-- PHOTOSHOP STYLE BG REMOVE LOADING OVERLAY -->
+<div class="ps-loading-overlay" id="psLoadingOverlay">
+  <div class="ps-spinner-ring"></div>
+  <div class="ps-loading-logo" style="display:none">✨ Photoshop AI</div>
+  <div class="ps-loading-wait" id="psLoadingWait">⏳ Please Wait...</div>
+  <div class="ps-loading-bar-wrap">
+    <div class="ps-loading-bar" id="psLoadingBar"></div>
+  </div>
+  <div class="ps-loading-msg" id="psLoadingMsg">AI Model load ho raha hai...</div>
+  <div class="ps-loading-timer" id="psLoadingTimer">⏱ 0 seconds</div>
+  <div class="ps-loading-sub" id="psLoadingSub">Pehli baar 30-60 sec lagenge • Baad mein fast hoga</div>
+</div>
+
+<header>
+  <div class="logo">📷 6-Photo Maker</div>
+  <span class="version">v30</span>
+  <div class="theme-switcher" title="Theme">
+    <span class="theme-switcher-label">🎨</span>
+    <button class="theme-btn theme-btn-dark active" id="themeBtnDark"  title="Dark"      onclick="setTheme('dark')"></button>
+    <button class="theme-btn theme-btn-gray"        id="themeBtnGray"  title="Gray"      onclick="setTheme('gray')"></button>
+    <button class="theme-btn theme-btn-white"       id="themeBtnWhite" title="70% White" onclick="setTheme('white')"></button>
+  </div>
+  <div class="tb-sep" style="height:24px;width:1px;background:var(--border);margin:0 8px"></div>
+  <div style="display:flex;align-items:center;gap:6px">
+    <button class="btn-save-def" id="btnSaveJPG" disabled onclick="saveSheet('jpg')" style="background:linear-gradient(135deg,#059669,#10b981)">⬇️ JPG</button>
+    <button class="btn-save-def" id="btnSavePNG" disabled onclick="saveSheet('png')" style="background:linear-gradient(135deg,#2563eb,#4f8ef7)">⬇️ PNG</button>
+    <button class="btn-save-def" id="btnSavePDF" disabled onclick="saveSheet('pdf')" style="background:linear-gradient(135deg,#d97706,#fbbf24);color:#1a1a1a">⬇️ PDF</button>
+  </div>
+  <div class="tb-sep" style="height:24px;width:1px;background:var(--border);margin:0 4px"></div>
+  <!-- PASSPORT SIZE BUTTON -->
+  <button
+    id="btnPassportSize"
+    onclick="applyPassportSize()"
+    title="Photo size ko Passport (35×45mm) ke proportions mein set karo"
+    style="
+      background: linear-gradient(135deg,#1d4ed8,#3b82f6);
+      color: #fff;
+      font-size: 0.72rem;
+      padding: 5px 12px;
+      border-radius: 6px;
+      border: none;
+      cursor: pointer;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      transition: opacity 0.15s;
+      white-space: nowrap;
+      box-shadow: 0 2px 8px rgba(59,130,246,0.35);
+    "
+    onmouseover="this.style.opacity='0.85'"
+    onmouseout="this.style.opacity='1'"
+  >
+    🛂 Passport Size
+  </button>
+  <!-- ATM CARD SIZE BUTTON -->
+  <button
+    id="btnATMSize"
+    onclick="applyATMCardSize()"
+    title="Photo size ko ECI Card (85.6×54mm) ke proportions mein set karo"
+    style="
+      background: linear-gradient(135deg,#b45309,#f59e0b);
+      color: #fff;
+      font-size: 0.72rem;
+      padding: 5px 12px;
+      border-radius: 6px;
+      border: none;
+      cursor: pointer;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      transition: opacity 0.15s;
+      white-space: nowrap;
+      box-shadow: 0 2px 8px rgba(245,158,11,0.35);
+    "
+    onmouseover="this.style.opacity='0.85'"
+    onmouseout="this.style.opacity='1'"
+  >
+    💳 ECI Card Size
+  </button>
+  <div class="spacer"></div>
+</header>
+
+<!-- ATM CARD SIZE TOAST -->
+<div id="atmToast" style="
+  display:none;
+  position:fixed;
+  top:70px;
+  right:24px;
+  z-index:9999;
+  background:linear-gradient(135deg,#1e2133,#252840);
+  border:1px solid rgba(245,158,11,0.5);
+  border-radius:10px;
+  padding:12px 18px;
+  color:#f1f5f9;
+  font-size:0.82rem;
+  box-shadow:0 4px 20px rgba(0,0,0,0.5);
+  min-width:260px;
+  animation: slideIn 0.3s ease;
+">
+  <div style="font-weight:700;color:#f59e0b;margin-bottom:4px">💳 ECI Card Size Set!</div>
+  <div style="color:#94a3b8;font-size:0.75rem">Photo Size: <b style="color:#f1f5f9">1010 × 638 px</b> (85.6×54mm @ 300dpi)</div>
+  <div style="color:#94a3b8;font-size:0.72rem;margin-top:3px">⚙️ Photo Size card mein check karein</div>
+</div>
+
+<!-- PASSPORT SIZE TOAST -->
+<div id="passportToast" style="
+  display:none;
+  position:fixed;
+  top:70px;
+  right:24px;
+  z-index:9999;
+  background:linear-gradient(135deg,#1e2133,#252840);
+  border:1px solid rgba(59,130,246,0.5);
+  border-radius:10px;
+  padding:12px 18px;
+  color:#f1f5f9;
+  font-size:0.82rem;
+  box-shadow:0 4px 20px rgba(0,0,0,0.5);
+  min-width:260px;
+  animation: slideIn 0.3s ease;
+">
+  <div style="font-weight:700;color:#3b82f6;margin-bottom:4px">🛂 Passport Size Set!</div>
+  <div style="color:#94a3b8;font-size:0.75rem">Photo Size: <b style="color:#f1f5f9">390 × 480 px</b> (Passport Size)</div>
+  <div style="color:#94a3b8;font-size:0.72rem;margin-top:3px">⚙️ Photo Size card mein check karein</div>
+</div>
+<style>
+@keyframes slideIn {
+  from { opacity:0; transform:translateX(30px); }
+  to   { opacity:1; transform:translateX(0); }
+}
+</style>
+
+<!-- PREVIEW MODAL -->
+<div class="preview-modal" id="previewModal">
+  <div class="preview-modal-content">
+    <div class="preview-modal-close" onclick="closePhotoPreview()">✕</div>
+    <img id="previewModalImg" class="preview-modal-img" src="" alt="Preview">
+  </div>
+</div>
+
+<!-- BG MODE MODAL -->
+<div class="modal-overlay" id="bgModeModal">
+  <div class="modal" style="max-width: 400px">
+    <div class="modal-header">
+      <h2 style="margin:0;font-size:1rem">🎨 Background Mode Select Karein</h2>
+      <button class="modal-close-btn" onclick="closeBgModeModal()">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="bg-modes">
+        <button class="bg-mode-btn active" data-mode="none" onclick="setBgMode('none'); closeBgModeModal()">❌ None</button>
+        <button class="bg-mode-btn" data-mode="color" onclick="setBgMode('color'); closeBgModeModal()">🎨 Color</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="progress-bar-wrap" id="progressBar">
+  <div class="progress-bar-inner"></div>
+</div>
+
+<div class="main-layout">
+  <!-- SIDEBAR -->
+  <div class="sidebar">
+
+    <!-- PHOTO UPLOAD + ROWS COMBINED -->
+    <div class="card">
+      <div class="card-header" onclick="toggleCard('c-photos')">
+        <div class="section-title" style="margin:0">📸 Photos Upload</div>
+        <span class="card-toggle" id="tog-c-photos">▾</span>
+      </div>
+      <div class="card-body" id="c-photos">
+
+        <!-- 2-column grid: Photo 1 | Photo 2 -->
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+
+          <!-- Photo 1 -->
+          <div class="photo-slot">
+            <div class="slot-label">Photo 1</div>
+            <!-- drop zone + rows side by side -->
+            <div style="display:flex;gap:6px;align-items:center;margin-bottom:6px">
+              <div class="drop-zone" id="drop1" style="flex:1;padding:0;min-height:150px;border-radius:12px;overflow:hidden">
+                <span class="icon" style="margin-top:30px">🖼️</span>
+                <div class="label" style="font-size:0.72rem">Click ya Drop</div>
+                <input type="file" id="fileInput1" accept="image/*" onchange="loadPhoto(1, this)">
+                <div class="thumb-wrap" id="thumb1" style="display:none">
+                  <img id="thumbImg1" alt="photo1" style="object-fit:contain;width:100%;height:100%">
+                </div>
+              </div>
+              <div style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;flex-shrink:0">
+                <div style="font-size:0.68rem;color:var(--text2);font-weight:600;text-align:center;line-height:1.4">photo1<br>rows</div>
+                <input type="number" id="rows1" value="1" min="0" max="6" oninput="validateRows(); triggerGenerate()"
+                  style="background:var(--bg3);border:2px solid var(--border);color:var(--text);border-radius:8px;padding:8px 4px;font-size:1.1rem;font-weight:700;width:52px;text-align:center;outline:none">
+              </div>
+            </div>
+            <div style="display:flex;gap:4px;margin-bottom:4px">
+              <button class="btn btn-ghost btn-sm" id="btnCrop1" disabled onclick="openCrop(1)" style="flex:1">✂️ Crop</button>
+              <button class="btn btn-danger-ghost btn-sm" id="btnClear1" style="display:none;flex:1" onclick="clearPhoto(1)">✕</button>
+            </div>
+            <button class="btn btn-purple btn-sm" id="btnAIBG1" disabled onclick="removeBackgroundPS(1)" style="width:100%;background:linear-gradient(135deg,#6366f1,#a855f7);border:none;font-weight:700;letter-spacing:0.3px">✨ PS Remove Background</button>
+            <div class="ai-status" id="aiStatus1"></div>
+            <!-- BG Change Panel — Photo 1 -->
+            <div id="bgPanel1" style="display:none;margin-top:8px;background:var(--bg3);border:1px solid var(--border);border-radius:8px;padding:8px">
+              <div style="font-size:0.68rem;font-weight:700;color:var(--accent);margin-bottom:5px">🎨 Photo 1 — Background Badlo</div>
+              <div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:5px">
+                <button class="bg-mode-btn active" data-bg1="white" onclick="setBgForSlot(1,'white')">⬜ White</button>
+                <button class="bg-mode-btn" data-bg1="blue"   onclick="setBgForSlot(1,'blue')">🟦 Blue</button>
+                <button class="bg-mode-btn" data-bg1="red"    onclick="setBgForSlot(1,'red')">🟥 Red</button>
+                <button class="bg-mode-btn" data-bg1="gray"   onclick="setBgForSlot(1,'gray')">▪️ Gray</button>
+                <button class="bg-mode-btn" data-bg1="custom" onclick="setBgForSlot(1,'custom')">🎨 Custom</button>
+              </div>
+              <div id="customBgRow1" style="display:none;align-items:center;gap:6px">
+                <input type="color" id="customBgColor1" value="#ffffff" style="width:32px;height:26px;border-radius:5px;border:1px solid var(--border);background:var(--bg3);cursor:pointer;padding:2px" oninput="applyBgChange(1)">
+                <span style="font-size:0.7rem;color:var(--text2)">Custom color</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Photo 2 -->
+          <div class="photo-slot">
+            <div class="slot-label">Photo 2 <span style="font-size:0.65rem;opacity:0.7">(optional)</span></div>
+            <!-- drop zone + rows side by side -->
+            <div style="display:flex;gap:6px;align-items:center;margin-bottom:6px">
+              <div class="drop-zone" id="drop2" style="flex:1;padding:0;min-height:150px;border-radius:12px;overflow:hidden">
+                <span class="icon" style="margin-top:30px">🖼️</span>
+                <div class="label" style="font-size:0.72rem">Click ya Drop</div>
+                <input type="file" id="fileInput2" accept="image/*" onchange="loadPhoto(2, this)">
+                <div class="thumb-wrap" id="thumb2" style="display:none">
+                  <img id="thumbImg2" alt="photo2" style="object-fit:contain;width:100%;height:100%">
+                </div>
+              </div>
+              <div style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;flex-shrink:0">
+                <div style="font-size:0.68rem;color:var(--text2);font-weight:600;text-align:center;line-height:1.4">photo2<br>rows</div>
+                <input type="number" id="rows2" value="1" min="0" max="6" oninput="validateRows(); triggerGenerate()"
+                  style="background:var(--bg3);border:2px solid var(--border);color:var(--text);border-radius:8px;padding:8px 4px;font-size:1.1rem;font-weight:700;width:52px;text-align:center;outline:none">
+              </div>
+            </div>
+            <div style="display:flex;gap:4px;margin-bottom:4px">
+              <button class="btn btn-ghost btn-sm" id="btnCrop2" disabled onclick="openCrop(2)" style="flex:1">✂️ Crop</button>
+              <button class="btn btn-danger-ghost btn-sm" id="btnClear2" style="display:none;flex:1" onclick="clearPhoto(2)">✕</button>
+            </div>
+            <button class="btn btn-purple btn-sm" id="btnAIBG2" disabled onclick="removeBackgroundPS(2)" style="width:100%;background:linear-gradient(135deg,#6366f1,#a855f7);border:none;font-weight:700;letter-spacing:0.3px">✨ PS Remove Background</button>
+            <div class="ai-status" id="aiStatus2"></div>
+            <!-- BG Change Panel — Photo 2 -->
+            <div id="bgPanel2" style="display:none;margin-top:8px;background:var(--bg3);border:1px solid var(--border);border-radius:8px;padding:8px">
+              <div style="font-size:0.68rem;font-weight:700;color:var(--accent);margin-bottom:5px">🎨 Photo 2 — Background Badlo</div>
+              <div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:5px">
+                <button class="bg-mode-btn active" data-bg2="white" onclick="setBgForSlot(2,'white')">⬜ White</button>
+                <button class="bg-mode-btn" data-bg2="blue"   onclick="setBgForSlot(2,'blue')">🟦 Blue</button>
+                <button class="bg-mode-btn" data-bg2="red"    onclick="setBgForSlot(2,'red')">🟥 Red</button>
+                <button class="bg-mode-btn" data-bg2="gray"   onclick="setBgForSlot(2,'gray')">▪️ Gray</button>
+                <button class="bg-mode-btn" data-bg2="custom" onclick="setBgForSlot(2,'custom')">🎨 Custom</button>
+              </div>
+              <div id="customBgRow2" style="display:none;align-items:center;gap:6px">
+                <input type="color" id="customBgColor2" value="#ffffff" style="width:32px;height:26px;border-radius:5px;border:1px solid var(--border);background:var(--bg3);cursor:pointer;padding:2px" oninput="applyBgChange(2)">
+                <span style="font-size:0.7rem;color:var(--text2)">Custom color</span>
+              </div>
+            </div>
+          </div>
+
+        </div><!-- /2-col grid -->
+
+        <div style="font-size:0.7rem;color:var(--warning);margin-top:4px" id="rowsWarning"></div>
+
+      </div><!-- /card-body c-photos -->
+    </div>
+
+    <!-- PHOTO SETTINGS -->
+    <div class="card" style="display:none">
+      <div class="card-header" onclick="toggleCard('c-size')">
+        <div class="section-title" style="margin:0">⚙️ Photo Size (px)</div>
+        <span class="card-toggle card-toggle collapsed" id="tog-c-size">▾</span>
+      </div>
+      <div class="card-body collapsed" id="c-size">
+      <div class="field-row">
+        <label>Width:</label>
+        <input type="number" id="photoW" value="390" min="100" max="2000" oninput="triggerGenerate()">
+        <span style="font-size:0.7rem;color:var(--text2)">px</span>
+      </div>
+      <div class="field-row">
+        <label>Height:</label>
+        <input type="number" id="photoH" value="480" min="100" max="2000" oninput="triggerGenerate()">
+        <span style="font-size:0.7rem;color:var(--text2)">px</span>
+      </div>
+      <div class="field-row">
+        <label>Resolution:</label>
+        <input type="number" id="photoDPI" value="300" min="72" max="600" oninput="triggerGenerate()" style="width:70px">
+        <span style="font-size:0.7rem;color:var(--text2)">DPI</span>
+      </div>
+      <div class="field-row">
+        <label>Start Y:</label>
+        <input type="number" id="startY" value="50" min="0" max="200" oninput="triggerGenerate()">
+      </div>
+      <div class="field-row">
+        <label>Row Gap:</label>
+        <input type="number" id="rowGap" value="50" min="0" max="200" oninput="triggerGenerate()">
+      </div>
+      </div><!-- /card-body c-size -->
+    </div>
+
+    <!-- BORDER & CROP MARKS -->
+    <div class="card" style="display:none">
+      <div class="card-header" onclick="toggleCard('c-border')">
+        <div class="section-title" style="margin:0">🔲 Border & Marks</div>
+        <span class="card-toggle card-toggle collapsed" id="tog-c-border">▾</span>
+      </div>
+      <div class="card-body collapsed" id="c-border">
+      <div class="toggle-row">
+        <input type="checkbox" class="toggle" id="borderOn" checked onchange="triggerGenerate()">
+        <label for="borderOn">Border</label>
+        <input type="number" id="borderThick" value="5" min="1" max="10" style="width:50px;margin-left:8px" oninput="triggerGenerate()">
+        <input type="color" id="borderColor" value="#000000" oninput="triggerGenerate()">
+      </div>
+      <div class="toggle-row">
+        <input type="checkbox" class="toggle" id="cropMarksOn" onchange="triggerGenerate()">
+        <label for="cropMarksOn">Crop Marks</label>
+      </div>
+      </div><!-- /card-body c-border -->
+    </div>
+
+    <!-- PHOTO LABEL — Photo 1 -->
+    <div class="card">
+      <div class="card-header" onclick="toggleCard('c-label1')">
+        <div class="section-title" style="margin:0">🔤 Photo 1 — Text (Border ke Andar)</div>
+        <span class="card-toggle collapsed" id="tog-c-label1">▾</span>
+      </div>
+      <div class="card-body collapsed" id="c-label1">
+        <div class="toggle-row" style="margin-bottom:8px">
+          <input type="checkbox" class="toggle" id="labelOn1" onchange="toggleLabelFields(1)">
+          <label for="labelOn1" style="font-weight:600;color:var(--text)">Enable Karein</label>
+        </div>
+        <div id="labelFields1" style="display:none">
+          <div style="margin-bottom:6px">
+            <div style="font-size:0.7rem;color:var(--text2);margin-bottom:3px;font-weight:600">📝 Line 1 (Naam)</div>
+            <input type="text" id="label1Line1" placeholder="e.g. YOGESH AASHIWAL"
+              style="width:100%;background:var(--bg3);border:1px solid var(--border);color:var(--text);border-radius:6px;padding:5px 8px;font-size:0.8rem;outline:none"
+              oninput="triggerGenerate()">
+          </div>
+          <div style="margin-bottom:6px">
+            <div style="font-size:0.7rem;color:var(--text2);margin-bottom:3px;font-weight:600">📅 Line 2 (Date / Extra)</div>
+            <input type="text" id="label1Line2" placeholder="e.g. 15-03-2024"
+              style="width:100%;background:var(--bg3);border:1px solid var(--border);color:var(--text);border-radius:6px;padding:5px 8px;font-size:0.8rem;outline:none"
+              oninput="triggerGenerate()">
+          </div>
+          <div class="field-row" style="margin-bottom:6px">
+            <label>Font Size:</label>
+            <input type="number" id="label1FontSize" value="22" min="10" max="60" oninput="triggerGenerate()">
+            <span style="font-size:0.7rem;color:var(--text2)">px</span>
+          </div>
+          <div class="field-row" style="margin-bottom:6px">
+            <label>Text Color:</label>
+            <input type="color" id="label1Color" value="#000000" oninput="triggerGenerate()">
+          </div>
+          <div class="toggle-row" style="margin-bottom:4px">
+            <input type="checkbox" class="toggle" id="label1BgOn" onchange="triggerGenerate()">
+            <label for="label1BgOn">Text Background</label>
+            <input type="color" id="label1BgColor" value="#ffffff" style="margin-left:8px" oninput="triggerGenerate()">
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- PHOTO LABEL — Photo 2 -->
+    <div class="card">
+      <div class="card-header" onclick="toggleCard('c-label2')">
+        <div class="section-title" style="margin:0">🔤 Photo 2 — Text (Border ke Andar)</div>
+        <span class="card-toggle collapsed" id="tog-c-label2">▾</span>
+      </div>
+      <div class="card-body collapsed" id="c-label2">
+        <div class="toggle-row" style="margin-bottom:8px">
+          <input type="checkbox" class="toggle" id="labelOn2" onchange="toggleLabelFields(2)">
+          <label for="labelOn2" style="font-weight:600;color:var(--text)">Enable Karein</label>
+        </div>
+        <div id="labelFields2" style="display:none">
+          <div style="margin-bottom:6px">
+            <div style="font-size:0.7rem;color:var(--text2);margin-bottom:3px;font-weight:600">📝 Line 1 (Naam)</div>
+            <input type="text" id="label2Line1" placeholder="e.g. RAHUL SHARMA"
+              style="width:100%;background:var(--bg3);border:1px solid var(--border);color:var(--text);border-radius:6px;padding:5px 8px;font-size:0.8rem;outline:none"
+              oninput="triggerGenerate()">
+          </div>
+          <div style="margin-bottom:6px">
+            <div style="font-size:0.7rem;color:var(--text2);margin-bottom:3px;font-weight:600">📅 Line 2 (Date / Extra)</div>
+            <input type="text" id="label2Line2" placeholder="e.g. 20-05-2024"
+              style="width:100%;background:var(--bg3);border:1px solid var(--border);color:var(--text);border-radius:6px;padding:5px 8px;font-size:0.8rem;outline:none"
+              oninput="triggerGenerate()">
+          </div>
+          <div class="field-row" style="margin-bottom:6px">
+            <label>Font Size:</label>
+            <input type="number" id="label2FontSize" value="22" min="10" max="60" oninput="triggerGenerate()">
+            <span style="font-size:0.7rem;color:var(--text2)">px</span>
+          </div>
+          <div class="field-row" style="margin-bottom:6px">
+            <label>Text Color:</label>
+            <input type="color" id="label2Color" value="#000000" oninput="triggerGenerate()">
+          </div>
+          <div class="toggle-row" style="margin-bottom:4px">
+            <input type="checkbox" class="toggle" id="label2BgOn" onchange="triggerGenerate()">
+            <label for="label2BgOn">Text Background</label>
+            <input type="color" id="label2BgColor" value="#ffffff" style="margin-left:8px" oninput="triggerGenerate()">
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </div><!-- /sidebar -->
+
+  <!-- Hidden BG controls (needed by JS) -->
+  <div style="display:none">
+    <input type="color" id="bgColor" value="#ffffff" oninput="triggerGenerate()">
+    <div id="bgColorRow"></div>
+  </div>
+
+  <!-- PREVIEW -->
+  <div class="preview-area">
+    <div class="preview-toolbar">
+      <span class="section-title" style="margin:0">👁️ Preview</span>
+      <div class="tb-sep"></div>
+      <div class="zoom-controls">
+        <button class="tb-btn" onclick="zoomOut()">−</button>
+        <span class="zoom-val" id="zoomLabel">Fit</span>
+        <button class="tb-btn" onclick="zoomIn()">+</button>
+        <button class="tb-btn" onclick="zoomFit()">Fit</button>
+      </div>
+      <div class="tb-sep"></div>
+      <button class="tb-btn" id="btnPrint" onclick="printSheet()" style="background:#7c3aed;color:#fff;border-color:#7c3aed;padding:6px 14px;font-size:0.9rem" disabled>
+        🖨️ Print
+      </button>
+      <div class="tb-spacer"></div>
+      <div class="status-bar" id="statusBar">Photo upload karein aur Generate karein...</div>
+    </div>
+
+    <div class="canvas-wrap" id="canvasWrap">
+      <div class="canvas-wrap-inner" id="canvasWrapInner">
+        <div class="empty-state" id="emptyState">
+          <div class="big-icon">📋</div>
+          <p>Photo upload karo<br>ya AI se banao<br>phir Generate dabao</p>
+        </div>
+        <canvas id="previewCanvas" style="display:none"></canvas>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- CROP MODAL -->
+<div class="modal-overlay" id="cropModal">
+  <div class="modal" style="width:700px">
+    <div class="modal-header">
+      ✂️ Photo Crop Karein
+      <button class="btn btn-ghost btn-sm" style="width:auto" onclick="closeCrop()">✕ Band Karein</button>
+    </div>
+    <div class="modal-body" style="overflow:auto">
+      <div style="text-align:center">
+        <div id="cropCanvasWrap">
+          <canvas id="cropCanvas"></canvas>
+          <!-- Free-resize overlay -->
+          <div id="cropOverlay">
+            <div class="ch ch-tl" data-dir="tl"></div>
+            <div class="ch ch-tr" data-dir="tr"></div>
+            <div class="ch ch-bl" data-dir="bl"></div>
+            <div class="ch ch-br" data-dir="br"></div>
+            <div class="ch ch-t"  data-dir="t"></div>
+            <div class="ch ch-b"  data-dir="b"></div>
+            <div class="ch ch-l"  data-dir="l"></div>
+            <div class="ch ch-r"  data-dir="r"></div>
+          </div>
+        </div>
+        <!-- ROTATE TOOLBAR -->
+        <div id="rotateToolbar" style="
+          display:flex; align-items:center; justify-content:center; gap:8px;
+          margin-top:10px; padding:8px 12px;
+          background:linear-gradient(145deg,#1a1d2e,#14172a);
+          border:1px solid rgba(167,139,250,0.25);
+          border-radius:10px;
+          flex-wrap:wrap;
+        ">
+          <!-- Custom angle input -->
+          <div style="display:flex;align-items:center;gap:6px">
+            <span style="font-size:0.72rem;color:#a78bfa;font-weight:700;white-space:nowrap">🔄 Custom°</span>
+            <input
+              type="number" id="customAngleInput"
+              value="0" min="-360" max="360" step="1"
+              title="Apna angle type karein (−360 se 360)"
+              style="
+                width:68px; background:#0f1117; border:1.5px solid #4f8ef7;
+                color:#f1f5f9; border-radius:6px; padding:5px 7px;
+                font-size:0.88rem; font-weight:700; text-align:center; outline:none;
+              "
+              oninput="applyCustomAngle(this.value)"
+            >
+            <span style="font-size:0.72rem;color:#64748b">deg</span>
+            <button onclick="applyCustomAngle(document.getElementById('customAngleInput').value)" style="
+              background:linear-gradient(135deg,#0f766e,#0891b2);
+              color:#fff; border:none; border-radius:6px;
+              padding:5px 10px; font-size:0.76rem; font-weight:700;
+              cursor:pointer; white-space:nowrap; transition:opacity 0.15s;
+            " onmouseover="this.style.opacity='.8'" onmouseout="this.style.opacity='1'">✓ Apply</button>
+          </div>
+
+          <!-- Divider -->
+          <div style="width:1px;height:28px;background:rgba(167,139,250,0.25)"></div>
+
+          <!-- Current angle badge -->
+          <span id="rotateAngleBadge" style="
+            font-size:0.78rem; font-weight:700; color:#fbbf24;
+            background:rgba(251,191,36,0.1); border:1px solid rgba(251,191,36,0.3);
+            border-radius:6px; padding:4px 10px; white-space:nowrap;
+          ">0°</span>
+
+          <!-- Reset rotation -->
+          <button onclick="resetRotation()" title="Rotation reset karein" style="
+            background:rgba(248,113,113,0.15); color:#f87171;
+            border:1px solid rgba(248,113,113,0.3); border-radius:6px;
+            padding:5px 10px; font-size:0.75rem; font-weight:700;
+            cursor:pointer; transition:opacity 0.15s;
+          " onmouseover="this.style.opacity='.8'" onmouseout="this.style.opacity='1'">✕ Reset</button>
+        </div>
+
+        <!-- Info bar (hidden) -->
+        <div class="crop-info-bar" style="display:none">
+          <span class="crop-size-badge" id="cropSizeBadge">📐 Drag karein</span>
+          <label class="crop-aspect-toggle">
+            <input type="checkbox" id="aspectLock" checked> Aspect Lock (390×420)
+          </label>
+          <span class="crop-hint-txt" id="cropHintTxt">Drag: selection banao • Move: andar drag karo • Corner/Edge: resize karo</span>
+        </div>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-ghost" onclick="resetCrop()">🔄 Reset</button>
+      <button class="btn btn-success" onclick="applyCrop()">✅ Crop Lagao</button>
+    </div>
+  </div>
+</div>
+
+<script>
+// ========================
+// STATE
+// ========================
+const state = {
+  photo1: null, photo2: null,
+  cropped1: null, cropped2: null,
+  aiBg1: null, aiBg2: null,
+  _rawBg1: null, _rawBg2: null,
+  bgMode: 'none',
+  bgColor: '#ffffff',
+  previewSheet: null,                  // OffscreenCanvas / ImageData
+  zoom: null,                          // null = fit
+  cropTarget: 1,
+  cropCoords: null,
+  isDragging: false,
+  dragStart: {x:0,y:0},
+  panning: false, panStart: {x:0,y:0}, scrollStart: {x:0,y:0},
+};
+
+// X positions — dynamically calculated based on photo width
+// Fixed canvas is A4 @ 300dpi = 2480px wide
+const CANVAS_W = 2480, CANVAS_H = 3508;
+
+// Calculate X positions: fit as many photos as possible in one row
+// with equal gaps, centered on the sheet
+function calcXPos(phW) {
+  const sheetW = CANVAS_W;
+  const margin = 31; // minimum left/right margin
+  const minGap = 10; // minimum gap between photos
+  
+  // How many photos fit?
+  let count = Math.floor((sheetW - 2 * margin + minGap) / (phW + minGap));
+  if (count < 1) count = 1;
+  if (count > 10) count = 10; // safety cap
+  
+  // Total width used by photos
+  const totalPhotoW = count * phW;
+  // Remaining space for gaps (left margin + between gaps + right margin)
+  const gaps = count + 1;
+  const gap = Math.floor((sheetW - totalPhotoW) / gaps);
+  
+  const positions = [];
+  for (let i = 0; i < count; i++) {
+    positions.push(gap + i * (phW + gap));
+  }
+  return positions;
+}
+
+// Legacy: default X_POS for passport size (390px) — kept for compatibility
+const X_POS = calcXPos(390);
+
+// ========================
+// PHOTO LOADING
+// ========================
+function loadPhoto(slot, input) {
+  const file = input.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = e => {
+    const img = new Image();
+    img.onload = () => {
+      if (slot === 1) {
+        state.photo1 = img; state.cropped1 = null; state.aiBg1 = null;
+        showThumb(1, img);
+        setStatus(`Photo 1 loaded: ${img.width}×${img.height} px`);
+      } else {
+        state.photo2 = img; state.cropped2 = null; state.aiBg2 = null;
+        showThumb(2, img);
+        setStatus(`Photo 2 loaded: ${img.width}×${img.height} px`);
+      }
+      enableButtons(slot);
+      triggerGenerate();
+    };
+    img.src = e.target.result;
+  };
+  reader.readAsDataURL(file);
+}
+
+function showThumb(slot, img) {
+  const thumbWrap = document.getElementById(`thumb${slot}`);
+  const thumbImg = document.getElementById(`thumbImg${slot}`);
+  thumbImg.src = img.src;
+  thumbWrap.style.display = 'flex';
+}
+
+function enableButtons(slot) {
+  document.getElementById(`btnCrop${slot}`).disabled = false;
+  document.getElementById(`btnClear${slot}`).style.display = '';
+  document.getElementById(`btnAIBG${slot}`).disabled = false;
+}
+
+function clearPhoto(slot) {
+  if (slot === 1) { state.photo1=null; state.cropped1=null; state.aiBg1=null; state._rawBg1=null; }
+  else { state.photo2=null; state.cropped2=null; state.aiBg2=null; state._rawBg2=null; }
+  document.getElementById(`thumb${slot}`).style.display='none';
+  document.getElementById(`btnCrop${slot}`).disabled=true;
+  document.getElementById(`btnClear${slot}`).style.display='none';
+  document.getElementById(`btnAIBG${slot}`).disabled=true;
+  document.getElementById(`aiStatus${slot}`).className='ai-status';
+  document.getElementById(`aiStatus${slot}`).textContent='';
+  document.getElementById(`fileInput${slot}`).value='';
+  document.getElementById(`bgPanel${slot}`).style.display='none';
+  triggerGenerate();
+}
+
+// Drag & drop
+['drop1','drop2'].forEach((id, i) => {
+  const el = document.getElementById(id);
+  el.addEventListener('dragover', e => { e.preventDefault(); el.classList.add('dragover'); });
+  el.addEventListener('dragleave', () => el.classList.remove('dragover'));
+  el.addEventListener('drop', e => {
+    e.preventDefault(); el.classList.remove('dragover');
+    const file = e.dataTransfer.files[0];
+    if (file && file.type.startsWith('image/')) {
+      const fakeInput = { files: [file] };
+      loadPhoto(i+1, fakeInput);
+    }
+  });
+});
+
+// ========================
+// CROP — FREE RESIZE OVERLAY
+// ========================
+let cropImgDisp = null, cropRatio = 1;
+// cropSel: {x,y,w,h} in DISPLAY pixels (canvas coords)
+let cropSel = null;
+
+// Interaction state
+let _cropMode = null; // 'draw' | 'move' | 'resize'
+let _cropDir  = null; // resize direction: tl/tr/bl/br/t/b/l/r
+let _cropStartMouse = {x:0,y:0};
+let _cropStartSel   = null;
+
+function openCrop(slot) {
+  state.cropTarget = slot;
+  const img = slot===1 ? (state.cropped1||state.photo1) : (state.cropped2||state.photo2);
+  if (!img) return;
+
+  cropImgDisp = img;
+  cropSel = null;
+
+  const modal = document.getElementById('cropModal');
+  modal.classList.add('open');
+
+  // Size canvas
+  const maxW = Math.min(window.innerWidth*0.76, 620);
+  const maxH = Math.min(window.innerHeight*0.56, 500);
+  cropRatio = Math.min(maxW/img.width, maxH/img.height, 1.0);
+  const dw = Math.floor(img.width*cropRatio);
+  const dh = Math.floor(img.height*cropRatio);
+
+  const canvas = document.getElementById('cropCanvas');
+  canvas.width = dw; canvas.height = dh;
+  canvas.style.display = 'block';
+  canvas.getContext('2d').drawImage(img, 0, 0, dw, dh);
+
+  hideCropOverlay();
+  updateCropSizeBadge();
+  attachCropEvents();
+}
+
+function attachCropEvents() {
+  const canvas = document.getElementById('cropCanvas');
+  const overlay = document.getElementById('cropOverlay');
+
+  // Canvas → start drawing
+  canvas.onmousedown  = e => { e.preventDefault(); startCropDraw(getRelXY(canvas, e)); };
+  canvas.ontouchstart = e => { e.preventDefault(); startCropDraw(getTouchXY(canvas, e)); };
+
+  // Overlay (selection body) → move
+  overlay.onmousedown  = e => { if(e.target===overlay||e.target.tagName!=='DIV'||!e.target.dataset.dir){e.preventDefault();startCropMove(e);} };
+  overlay.ontouchstart = e => { if(e.target===overlay){e.preventDefault();startCropMove(e);} };
+
+  // Handle divs → resize
+  overlay.querySelectorAll('.ch').forEach(h => {
+    h.onmousedown  = e => { e.stopPropagation(); e.preventDefault(); startCropResize(h.dataset.dir, e); };
+    h.ontouchstart = e => { e.stopPropagation(); e.preventDefault(); startCropResize(h.dataset.dir, e); };
+  });
+
+  // Global move/up
+  document.onmousemove  = e => cropMouseMove(e);
+  document.ontouchmove  = e => { if(_cropMode) { e.preventDefault(); cropMouseMove(e); } };
+  document.onmouseup    = e => cropMouseUp(e);
+  document.ontouchend   = e => cropMouseUp(e);
+}
+
+function getRelXY(el, e) {
+  const r = el.getBoundingClientRect();
+  const src = e.touches ? e.touches[0] : e;
+  return {x: src.clientX - r.left, y: src.clientY - r.top};
+}
+function getTouchXY(el, e) {
+  const r = el.getBoundingClientRect();
+  const t = e.touches[0];
+  return {x: t.clientX - r.left, y: t.clientY - r.top};
+}
+
+function startCropDraw(pt) {
+  _cropMode = 'draw';
+  _cropStartMouse = pt;
+  cropSel = {x: pt.x, y: pt.y, w: 0, h: 0};
+  showCropOverlay();
+}
+function startCropMove(e) {
+  const canvas = document.getElementById('cropCanvas');
+  _cropMode = 'move';
+  const src = e.touches ? e.touches[0] : e;
+  _cropStartMouse = {x: src.clientX, y: src.clientY};
+  _cropStartSel = {...cropSel};
+}
+function startCropResize(dir, e) {
+  _cropMode = 'resize';
+  _cropDir = dir;
+  const src = e.touches ? e.touches[0] : e;
+  _cropStartMouse = {x: src.clientX, y: src.clientY};
+  _cropStartSel = {...cropSel};
+}
+
+function cropMouseMove(e) {
+  if (!_cropMode) return;
+  const canvas = document.getElementById('cropCanvas');
+  const cw = canvas.width, ch = canvas.height;
+
+  if (_cropMode === 'draw') {
+    const pt = getRelXY(canvas, e);
+    let dx = pt.x - _cropStartMouse.x;
+    let dy = pt.y - _cropStartMouse.y;
+    if (document.getElementById('aspectLock').checked) {
+      const ratio = 390/480;
+      if (Math.abs(dx)/ratio > Math.abs(dy)) dy = Math.sign(dy)*Math.abs(dx)/ratio;
+      else dx = Math.sign(dx)*Math.abs(dy)*ratio;
+    }
+    cropSel = {x:_cropStartMouse.x, y:_cropStartMouse.y, w:dx, h:dy};
+    showCropOverlay();
+    return;
+  }
+
+  const src = e.touches ? e.touches[0] : e;
+  const mdx = src.clientX - _cropStartMouse.x;
+  const mdy = src.clientY - _cropStartMouse.y;
+
+  if (_cropMode === 'move') {
+    let nx = _cropStartSel.x + mdx;
+    let ny = _cropStartSel.y + mdy;
+    // Clamp
+    nx = Math.max(0, Math.min(cw - _cropStartSel.w, nx));
+    ny = Math.max(0, Math.min(ch - _cropStartSel.h, ny));
+    cropSel = {..._cropStartSel, x:nx, y:ny};
+    showCropOverlay();
+    return;
+  }
+
+  if (_cropMode === 'resize') {
+    let {x,y,w,h} = _cropStartSel;
+    const lock = document.getElementById('aspectLock').checked;
+    const ratio = 390/480;
+
+    switch (_cropDir) {
+      case 'br': w+=mdx; if(lock) h=w/ratio; else h+=mdy; break;
+      case 'bl': x+=mdx; w-=mdx; if(lock){h=Math.abs(w)/ratio;} else h+=mdy; break;
+      case 'tr': w+=mdx; if(lock){y-=(w/ratio-h);h=w/ratio;} else{y+=mdy;h-=mdy;} break;
+      case 'tl': x+=mdx;y+=mdy;w-=mdx; if(lock)h=Math.abs(w)/ratio; else h-=mdy; break;
+      case 't':  y+=mdy; h-=mdy; break;
+      case 'b':  h+=mdy; break;
+      case 'l':  x+=mdx; w-=mdx; break;
+      case 'r':  w+=mdx; break;
+    }
+    // Minimum size
+    if(Math.abs(w)<10) w=Math.sign(w||1)*10;
+    if(Math.abs(h)<10) h=Math.sign(h||1)*10;
+    cropSel = {x,y,w,h};
+    showCropOverlay();
+  }
+}
+
+function cropMouseUp(e) {
+  _cropMode = null;
+  _cropDir  = null;
+}
+
+// Normalize cropSel so x,y is always top-left, w/h always positive
+function normSel(s) {
+  let {x,y,w,h} = s;
+  if(w<0){x+=w;w=-w;}
+  if(h<0){y+=h;h=-h;}
+  return {x,y,w,h};
+}
+
+function showCropOverlay() {
+  const canvas  = document.getElementById('cropCanvas');
+  const overlay = document.getElementById('cropOverlay');
+  if(!cropSel) return;
+  const n = normSel(cropSel);
+  // Clamp to canvas bounds
+  let {x,y,w,h} = n;
+  x = Math.max(0, Math.min(canvas.width-1, x));
+  y = Math.max(0, Math.min(canvas.height-1, y));
+  w = Math.min(w, canvas.width-x);
+  h = Math.min(h, canvas.height-y);
+  overlay.style.display = 'block';
+  overlay.style.left   = x + 'px';
+  overlay.style.top    = y + 'px';
+  overlay.style.width  = w + 'px';
+  overlay.style.height = h + 'px';
+  updateCropSizeBadge(w, h);
+}
+
+function hideCropOverlay() {
+  document.getElementById('cropOverlay').style.display = 'none';
+}
+
+function updateCropSizeBadge(w, h) {
+  const badge = document.getElementById('cropSizeBadge');
+  if(!badge) return;
+  if(!w) { badge.textContent='📐 Drag karein selection banane ke liye'; return; }
+  const pw = Math.round(w/cropRatio), ph = Math.round(h/cropRatio);
+  badge.textContent = `📐 ${pw} × ${ph} px`;
+}
+
+function resetCrop() {
+  cropSel = null;
+  hideCropOverlay();
+  // Redraw with current rotation (keeps rotate state, clears selection only)
+  redrawCropCanvas(_cropCurrentDeg);
+  updateCropSizeBadge();
+}
+
+function applyCrop() {
+  if (!cropSel) { alert('Pehle selection banayein!'); return; }
+  const n = normSel(cropSel);
+  if (n.w < 5 || n.h < 5) { alert('Selection bahut chota hai!'); return; }
+  const sx = Math.round(n.x/cropRatio), sy = Math.round(n.y/cropRatio);
+  const sw = Math.round(n.w/cropRatio), sh = Math.round(n.h/cropRatio);
+  const offC = document.createElement('canvas');
+  offC.width=sw; offC.height=sh;
+  offC.getContext('2d').drawImage(cropImgDisp, sx, sy, sw, sh, 0, 0, sw, sh);
+  const img = new Image();
+  img.onload = () => {
+    if(state.cropTarget===1){state.cropped1=img;state.aiBg1=null;}
+    else{state.cropped2=img;state.aiBg2=null;}
+    showThumb(state.cropTarget, img);
+    closeCrop();
+    setStatus(`Photo ${state.cropTarget} cropped: ${sw}×${sh} px`);
+    triggerGenerate();
+  };
+  img.src = offC.toDataURL();
+}
+
+function closeCrop() {
+  document.getElementById('cropModal').classList.remove('open');
+  document.onmousemove = null; document.ontouchmove = null;
+  document.onmouseup = null;  document.ontouchend = null;
+  _cropMode = null;
+  _cropCurrentDeg = 0; // reset rotation state on close
+}
+
+// ========================
+// CROP ROTATION
+// ========================
+let _cropCurrentDeg = 0;       // accumulated rotation in degrees
+let _cropBaseImg    = null;    // original unrotated image (set on openCrop)
+
+// Store base image when crop opens (patch openCrop below via wrapper)
+const _origOpenCrop = openCrop;
+openCrop = function(slot) {
+  _cropCurrentDeg = 0;
+  const img = slot===1 ? (state.cropped1||state.photo1) : (state.cropped2||state.photo2);
+  _cropBaseImg = img || null;
+  _origOpenCrop(slot);
+  _syncRotateUI();
+};
+
+// Redraw cropCanvas with given rotation (degrees) around image centre
+async function redrawCropCanvas(deg) {
+  if (!_cropBaseImg) return;
+  const img = _cropBaseImg;
+
+  // Work out display size
+  const maxW = Math.min(window.innerWidth * 0.76, 620);
+  const maxH = Math.min(window.innerHeight * 0.56, 500);
+
+  // For rotated image the bounding box changes — compute it
+  const rad = deg * Math.PI / 180;
+  const cos = Math.abs(Math.cos(rad));
+  const sin = Math.abs(Math.sin(rad));
+  const rotW = img.width * cos + img.height * sin;
+  const rotH = img.width * sin + img.height * cos;
+
+  // Scale to fit
+  const scale = Math.min(maxW / rotW, maxH / rotH, 1.0);
+  const dw = Math.floor(rotW * scale);
+  const dh = Math.floor(rotH * scale);
+
+  // Update cropRatio so that applyCrop maps back to original pixels correctly
+  // We store the rotation so applyCrop can use a rotated source
+  cropRatio = scale;
+
+  // Wait for the rotated image to fully load before drawing
+  cropImgDisp = await _buildRotatedImg(img, deg, dw, dh);
+
+  const canvas = document.getElementById('cropCanvas');
+  canvas.width  = dw;
+  canvas.height = dh;
+  canvas.style.display = 'block';
+  canvas.getContext('2d').drawImage(cropImgDisp, 0, 0, dw, dh);
+
+  // Clear any existing selection
+  cropSel = null;
+  hideCropOverlay();
+  updateCropSizeBadge();
+}
+
+// Build a rotated HTMLImageElement — returns a Promise (waits for image load)
+function _buildRotatedImg(img, deg, targetW, targetH) {
+  const rad = deg * Math.PI / 180;
+  const cos = Math.abs(Math.cos(rad));
+  const sin = Math.abs(Math.sin(rad));
+  const rotW = img.width * cos + img.height * sin;
+  const rotH = img.width * sin + img.height * cos;
+
+  const c = document.createElement('canvas');
+  c.width  = Math.round(rotW);
+  c.height = Math.round(rotH);
+  const ctx = c.getContext('2d');
+  ctx.translate(c.width / 2, c.height / 2);
+  ctx.rotate(rad);
+  ctx.drawImage(img, -img.width / 2, -img.height / 2);
+
+  return new Promise((resolve, reject) => {
+    const out = new Image();
+    out.onload = () => {
+      out.width  = c.width;
+      out.height = c.height;
+      resolve(out);
+    };
+    out.onerror = reject;
+    out.src = c.toDataURL('image/png');
+  });
+}
+
+// +/− delta rotate (e.g. rotateCropBy(90) or rotateCropBy(-45))
+function rotateCropBy(delta) {
+  _cropCurrentDeg = ((_cropCurrentDeg + delta) % 360 + 360) % 360;
+  // keep in -180..180 for display
+  const display = _cropCurrentDeg > 180 ? _cropCurrentDeg - 360 : _cropCurrentDeg;
+  document.getElementById('customAngleInput').value = display;
+  _syncRotateUI();
+  redrawCropCanvas(_cropCurrentDeg);
+}
+
+// Apply any arbitrary angle the user typed
+function applyCustomAngle(val) {
+  let deg = parseFloat(val);
+  if (isNaN(deg)) return;
+  deg = Math.max(-360, Math.min(360, deg));
+  _cropCurrentDeg = ((deg % 360) + 360) % 360;
+  document.getElementById('customAngleInput').value = deg;
+  _syncRotateUI();
+  redrawCropCanvas(_cropCurrentDeg);
+}
+
+// Reset rotation to 0
+function resetRotation() {
+  _cropCurrentDeg = 0;
+  document.getElementById('customAngleInput').value = 0;
+  _syncRotateUI();
+  redrawCropCanvas(0);
+}
+
+// Update the angle badge colour/text
+function _syncRotateUI() {
+  const badge = document.getElementById('rotateAngleBadge');
+  if (!badge) return;
+  const display = _cropCurrentDeg > 180 ? _cropCurrentDeg - 360 : _cropCurrentDeg;
+  badge.textContent = display + '°';
+  badge.style.color         = _cropCurrentDeg === 0 ? '#fbbf24' : '#34d399';
+  badge.style.borderColor   = _cropCurrentDeg === 0 ? 'rgba(251,191,36,0.3)' : 'rgba(52,211,153,0.35)';
+  badge.style.background    = _cropCurrentDeg === 0 ? 'rgba(251,191,36,0.1)' : 'rgba(52,211,153,0.1)';
+}
+
+// ========================
+// BACKGROUND MODE
+// ========================
+function setBgMode(mode) {
+  state.bgMode = mode;
+  const modeEl = document.getElementById('bgColorRow');
+  if (modeEl) modeEl.style.display = mode==='color' ? '' : 'none';
+  triggerGenerate();
+}
+
+// ========================
+// AI BACKGROUND REMOVAL + BG CHANGE
+// ========================
+
+// Per-slot BG selection state
+const slotBg = { 1: 'white', 2: 'white' };
+
+function setBgForSlot(slot, mode) {
+  slotBg[slot] = mode;
+  document.querySelectorAll(`[data-bg${slot}]`).forEach(b => b.classList.remove('active'));
+  const el = document.querySelector(`[data-bg${slot}="${mode}"]`);
+  if (el) el.classList.add('active');
+  const customRow = document.getElementById(`customBgRow${slot}`);
+  if (customRow) customRow.style.display = mode === 'custom' ? 'flex' : 'none';
+  // Auto-apply immediately (except custom — wait for color pick)
+  if (mode !== 'custom') applyBgChange(slot);
+}
+
+function getBgColorForSlot(slot) {
+  const mode = slotBg[slot] || 'white';
+  if (mode === 'white')  return '#ffffff';
+  if (mode === 'blue')   return '#4a7fcb';
+  if (mode === 'red')    return '#cc0000';
+  if (mode === 'gray')   return '#cccccc';
+  if (mode === 'custom') return document.getElementById(`customBgColor${slot}`).value;
+  return '#ffffff';
+}
+
+async function removeBackground(slot) {
+  const srcImg = slot===1 ? (state.cropped1||state.photo1) : (state.cropped2||state.photo2);
+  if (!srcImg) { alert('Pehle photo upload karein!'); return; }
+
+  const btn = document.getElementById(`btnAIBG${slot}`);
+  const statusEl = document.getElementById(`aiStatus${slot}`);
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner"></span> Remove Ho Raha Hai...';
+
+  const geminiKey = document.getElementById('geminiKey').value.trim();
+
+  try {
+    let bgColor = '#ffffff';
+
+    if (geminiKey) {
+      setAiStatus(statusEl, 'info', '🔷 Gemini se background detect ho raha hai...');
+      try {
+        const tmpC = document.createElement('canvas');
+        tmpC.width = Math.min(srcImg.width, 800);
+        tmpC.height = Math.round(srcImg.height * (tmpC.width / srcImg.width));
+        tmpC.getContext('2d').drawImage(srcImg, 0, 0, tmpC.width, tmpC.height);
+        const base64 = tmpC.toDataURL('image/jpeg', 0.8).split(',')[1];
+
+        const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash-exp:generateContent?key=${geminiKey}`, {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({
+            contents: [{ parts: [
+              { inline_data: { mime_type: 'image/jpeg', data: base64 } },
+              { text: 'What is the dominant background color of this passport photo? Return ONLY valid JSON: {"background_color":"#RRGGBB"}' }
+            ]}],
+            generationConfig: { responseMimeType: 'application/json' }
+          })
+        });
+        if (resp.ok) {
+          const d = await resp.json();
+          const txt = d.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
+          const parsed = JSON.parse(txt.replace(/```json|```/g,'').trim());
+          if (parsed.background_color) bgColor = parsed.background_color;
+        }
+      } catch(e) { /* use corner detection */ }
+    } else {
+      setAiStatus(statusEl, 'info', '🎨 Background detect ho raha hai...');
+      bgColor = detectBgColorFromCorners(srcImg);
+    }
+
+    // Remove background with improved JPG algo
+    const resultImg = await removeBgAdvanced(srcImg, bgColor);
+
+    // Store raw removed image (no new bg yet)
+    if (slot===1) { state.aiBg1 = resultImg; state._rawBg1 = resultImg; }
+    else { state.aiBg2 = resultImg; state._rawBg2 = resultImg; }
+
+    // Apply default white bg
+    const withBg = await applyNewBackground(resultImg, getBgColorForSlot(slot));
+    if (slot===1) state.aiBg1 = withBg;
+    else state.aiBg2 = withBg;
+
+    showThumb(slot, withBg);
+
+    // Show BG change panel
+    document.getElementById(`bgPanel${slot}`).style.display = 'block';
+    setAiStatus(statusEl, 'success', '✅ BG Remove hua! Neeche background badlo 👇');
+    setStatus(`Photo ${slot} BG Remove complete!`);
+    triggerGenerate();
+
+  } catch(err) {
+    setAiStatus(statusEl, 'error', `❌ Error: ${err.message}`);
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = '🤖 AI BG Remove';
+  }
+}
+
+async function applyBgChange(slot) {
+  const rawImg = slot===1 ? state._rawBg1 : state._rawBg2;
+  if (!rawImg) { alert('Pehle AI BG Remove karein!'); return; }
+
+  const color = getBgColorForSlot(slot);
+  const withBg = await applyNewBackground(rawImg, color);
+
+  if (slot===1) state.aiBg1 = withBg;
+  else state.aiBg2 = withBg;
+
+  showThumb(slot, withBg);
+  setStatus(`Photo ${slot} background apply hua — Generate karein!`);
+  triggerGenerate();
+}
+
+// Detect BG color from image corners (JPG friendly)
+function detectBgColorFromCorners(img) {
+  const c = document.createElement('canvas');
+  const scale = Math.min(1, 400 / Math.max(img.width, img.height));
+  c.width = Math.round(img.width * scale);
+  c.height = Math.round(img.height * scale);
+  const ctx = c.getContext('2d');
+  ctx.drawImage(img, 0, 0, c.width, c.height);
+  const d = ctx.getImageData(0, 0, c.width, c.height).data;
+  const W = c.width, H = c.height;
+
+  // Sample corners and edges
+  const samples = [];
+  const samplePx = (x, y) => {
+    const i = (y * W + x) * 4;
+    samples.push([d[i], d[i+1], d[i+2]]);
+  };
+  const s = Math.floor(Math.min(W, H) * 0.08);
+  for (let i = 0; i < s; i++) {
+    samplePx(i, 0); samplePx(i, H-1);
+    samplePx(0, i); samplePx(W-1, i);
+    samplePx(W-1-i, 0); samplePx(W-1-i, H-1);
+    samplePx(0, H-1-i); samplePx(W-1, H-1-i);
+  }
+
+  // Average
+  const avg = samples.reduce((a,b) => [a[0]+b[0], a[1]+b[1], a[2]+b[2]], [0,0,0]);
+  const n = samples.length || 1;
+  const r = Math.round(avg[0]/n), g = Math.round(avg[1]/n), b2 = Math.round(avg[2]/n);
+  return `#${r.toString(16).padStart(2,'0')}${g.toString(16).padStart(2,'0')}${b2.toString(16).padStart(2,'0')}`;
+}
+
+// Advanced BG removal — JPG-friendly with edge feathering
+async function removeBgAdvanced(img, bgColorHex) {
+  return new Promise(resolve => {
+    const c = document.createElement('canvas');
+    c.width = img.width; c.height = img.height;
+    const ctx = c.getContext('2d');
+    ctx.drawImage(img, 0, 0);
+
+    const imageData = ctx.getImageData(0, 0, c.width, c.height);
+    const d = imageData.data;
+    const W = c.width, H = c.height;
+
+    // Parse BG color
+    let bgR = 255, bgG = 255, bgB = 255;
+    try {
+      bgR = parseInt(bgColorHex.slice(1,3), 16);
+      bgG = parseInt(bgColorHex.slice(3,5), 16);
+      bgB = parseInt(bgColorHex.slice(5,7), 16);
+    } catch(e) {}
+
+    // Adaptive tolerance — JPG compression causes variation so be generous
+    const baseTol = 55;
+
+    // Pass 1: Mark BG pixels with alpha 0, near-BG with partial alpha
+    for (let i = 0; i < d.length; i += 4) {
+      const r = d[i], g = d[i+1], b = d[i+2];
+      const dist = Math.sqrt((r-bgR)**2 + (g-bgG)**2 + (b-bgB)**2);
+
+      if (dist < baseTol) {
+        // Full BG — transparent
+        d[i+3] = 0;
+      } else if (dist < baseTol * 1.6) {
+        // Edge / semi-transparent feathering
+        const alpha = Math.round(((dist - baseTol) / (baseTol * 0.6)) * 255);
+        d[i+3] = Math.min(255, alpha);
+      }
+      // else — foreground, keep alpha 255
+    }
+
+    ctx.putImageData(imageData, 0, 0);
+
+    // Return as transparent PNG (raw, no bg applied yet)
+    const out = new Image();
+    out.onload = () => resolve(out);
+    out.src = c.toDataURL('image/png');
+  });
+}
+
+// Apply solid color background to a transparent PNG image
+async function applyNewBackground(img, hexColor) {
+  return new Promise(resolve => {
+    const c = document.createElement('canvas');
+    c.width = img.width; c.height = img.height;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = hexColor;
+    ctx.fillRect(0, 0, c.width, c.height);
+    ctx.drawImage(img, 0, 0);
+    const out = new Image();
+    out.onload = () => resolve(out);
+    out.src = c.toDataURL('image/png');
+  });
+}
+
+// (removeBgAdvanced aur applyNewBackground upar defined hain)
+
+// ========================
+// AI IMAGE GENERATION — Multi Provider
+// ========================
+let aiProvider = 'pollinations';
+let selectedPollinationsModel = 'flux';
+let selectedGeminiModel = 'gemini-2.0-flash-exp-image-generation';
+let selectedCFModel = '@cf/stabilityai/stable-diffusion-xl-base-1.0';
+
+function setAIProvider(p) {
+  aiProvider = p;
+  document.querySelectorAll('[data-ai]').forEach(b => b.classList.remove('active'));
+  document.querySelector(`[data-ai="${p}"]`).classList.add('active');
+
+  document.getElementById('pollinationsModels').style.display = p === 'pollinations' ? 'block' : 'none';
+  document.getElementById('geminiModels').style.display = p === 'gemini' ? 'block' : 'none';
+  document.getElementById('cloudflareModels').style.display = p === 'cloudflare' ? 'block' : 'none';
+
+  const infoBox = document.getElementById('infoBox');
+  if (p === 'pollinations') {
+    infoBox.style.background = 'rgba(52,211,153,0.1)'; infoBox.style.color = 'var(--success)';
+    infoBox.textContent = '✅ Pollinations: Bilkul FREE — Koi key nahi chahiye!';
+  } else if (p === 'gemini') {
+    infoBox.style.background = 'rgba(79,142,247,0.1)'; infoBox.style.color = 'var(--accent)';
+    infoBox.textContent = '🔷 Gemini: Header mein API Key daalein (Google AI Studio se free milti hai)';
+  } else if (p === 'cloudflare') {
+    infoBox.style.background = 'rgba(251,191,36,0.1)'; infoBox.style.color = 'var(--warning)';
+    infoBox.textContent = '☁️ Cloudflare: Free tier — Account ID + Token chahiye (cloudflare.com)';
+  }
+}
+
+function setPollinationsModel(m) {
+  selectedPollinationsModel = m;
+  document.querySelectorAll('[data-pmodel]').forEach(b => b.classList.remove('active'));
+  const el = document.querySelector(`[data-pmodel="${m}"]`);
+  if (el) el.classList.add('active');
+}
+
+function setGeminiModel(m) {
+  selectedGeminiModel = m;
+  document.querySelectorAll('[data-gmodel]').forEach(b => b.classList.remove('active'));
+  const el = document.querySelector(`[data-gmodel="${m}"]`);
+  if (el) el.classList.add('active');
+}
+
+function setCFModel(m) {
+  selectedCFModel = m;
+  document.querySelectorAll('[data-cfmodel]').forEach(b => b.classList.remove('active'));
+  const el = document.querySelector(`[data-cfmodel="${m}"]`);
+  if (el) el.classList.add('active');
+}
+
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+// --- Pollinations (FREE, No Key) ---
+async function genViaPollinations(prompt) {
+  const seed = Math.floor(Math.random() * 99999999);
+  const model = selectedPollinationsModel || 'flux';
+  const fullPrompt = prompt + ', passport photo style, plain white background, professional headshot, centered face, sharp focus, studio lighting, photorealistic';
+  const encoded = encodeURIComponent(fullPrompt);
+  const endpoints = [
+    `https://image.pollinations.ai/prompt/${encoded}?width=512&height=640&seed=${seed}&nologo=true&model=${model}`,
+    `https://image.pollinations.ai/prompt/${encoded}?width=512&height=640&seed=${seed+1}&nologo=true&model=flux`,
+    `https://image.pollinations.ai/prompt/${encoded}?width=512&height=640&seed=${seed+2}&nologo=true&model=turbo`,
+  ];
+  let lastErr = '';
+  for (const url of endpoints) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 35000);
+      const resp = await fetch(url, { signal: controller.signal });
+      clearTimeout(timer);
+      if (resp.status === 429) { lastErr = '429 busy'; await sleep(2000); continue; }
+      if (!resp.ok) { lastErr = `HTTP ${resp.status}`; continue; }
+      const blob = await resp.blob();
+      if (!blob.size || blob.size < 1000) { lastErr = 'Empty'; continue; }
+      return await blobToDataUrl(blob);
+    } catch(e) { lastErr = e.name === 'AbortError' ? 'Timeout' : e.message; }
+  }
+  throw new Error('Pollinations: ' + lastErr);
+}
+
+// --- Gemini Image Generation ---
+async function genViaGemini(prompt) {
+  const apiKey = document.getElementById('geminiKey').value.trim();
+  if (!apiKey) throw new Error('Gemini API Key daalen header mein!');
+
+  const model = selectedGeminiModel || 'gemini-2.0-flash-exp-image-generation';
+  const fullPrompt = `Generate a passport-style photo: ${prompt}. Plain white background, professional headshot, centered face, sharp focus, studio lighting, photorealistic.`;
+
+  const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      contents: [{ parts: [{ text: fullPrompt }] }],
+      generationConfig: { responseModalities: ['TEXT', 'IMAGE'] }
+    })
+  });
+
+  if (!resp.ok) {
+    const e = await resp.json().catch(() => ({}));
+    throw new Error(e.error?.message || `Gemini HTTP ${resp.status}`);
+  }
+  const data = await resp.json();
+  for (const p of (data.candidates?.[0]?.content?.parts || [])) {
+    if (p.inlineData?.mimeType?.startsWith('image/')) {
+      return `data:${p.inlineData.mimeType};base64,${p.inlineData.data}`;
+    }
+  }
+  throw new Error('Gemini: Image nahi mili response mein. Model image generate nahi kar saka.');
+}
+
+// --- Cloudflare Workers AI ---
+async function genViaCloudflare(prompt) {
+  const accountId = document.getElementById('cfAccountId').value.trim();
+  const token = document.getElementById('cfToken').value.trim();
+  if (!accountId || !token) throw new Error('Cloudflare Account ID aur Token daalein!');
+
+  const model = selectedCFModel || '@cf/stabilityai/stable-diffusion-xl-base-1.0';
+  const fullPrompt = prompt + ', passport photo, plain white background, professional headshot, photorealistic';
+
+  const resp = await fetch(`https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/${model}`, {
+    method: 'POST',
+    headers: {
+      'Authorization': `Bearer ${token}`,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({ prompt: fullPrompt })
+  });
+
+  if (!resp.ok) {
+    const e = await resp.json().catch(() => ({}));
+    throw new Error(e.errors?.[0]?.message || `Cloudflare HTTP ${resp.status}`);
+  }
+  const blob = await resp.blob();
+  if (!blob.type.startsWith('image/')) throw new Error('Cloudflare: Image nahi mili');
+  return await blobToDataUrl(blob);
+}
+
+async function blobToDataUrl(blob) {
+  return new Promise((res, rej) => {
+    const reader = new FileReader();
+    reader.onload = e => res(e.target.result);
+    reader.onerror = rej;
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function generateAIPhoto(slot) {
+  const prompt = document.getElementById('aiPrompt').value.trim();
+  if (!prompt) { alert('Pehle prompt likhein!'); return; }
+
+  const btn = document.getElementById(`btnGenAI${slot}`);
+  const statusEl = document.getElementById('aiGenStatus');
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner"></span> Ban raha hai...';
+
+  const providerNames = { pollinations: '🌸 Pollinations', gemini: '🔷 Gemini', cloudflare: '☁️ Cloudflare' };
+  setAiStatus(statusEl, 'info', `${providerNames[aiProvider]} se photo ban rahi hai...`);
+
+  try {
+    let imgSrc = null;
+
+    if (aiProvider === 'pollinations') {
+      imgSrc = await genViaPollinations(prompt);
+    } else if (aiProvider === 'gemini') {
+      imgSrc = await genViaGemini(prompt);
+    } else if (aiProvider === 'cloudflare') {
+      imgSrc = await genViaCloudflare(prompt);
+    }
+
+    const img = new Image();
+    img.onload = () => {
+      if (slot===1) { state.photo1=img; state.cropped1=null; state.aiBg1=null; }
+      else { state.photo2=img; state.cropped2=null; state.aiBg2=null; }
+      showThumb(slot, img);
+      enableButtons(slot);
+      setAiStatus(statusEl, 'success', `✅ Photo ${slot} ban gayi! (${img.width}×${img.height})`);
+      setStatus(`AI Photo ${slot} ready — Generate Sheet dabao`);
+      triggerGenerate();
+    };
+    img.onerror = () => setAiStatus(statusEl, 'error', '❌ Image load nahi hui');
+    img.src = imgSrc;
+
+  } catch(err) {
+    setAiStatus(statusEl, 'error', `❌ ${err.message}`);
+    setStatus('AI failed');
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = slot===1 ? '🎨 Photo 1 Banao' : '🎨 Photo 2 Banao';
+  }
+}
+
+// Init default provider
+document.addEventListener('DOMContentLoaded', () => { setAIProvider('pollinations'); loadDefaults(); });
+
+// ========================
+// SHEET GENERATION
+// ========================
+let generateTimer = null;
+function triggerGenerate() {
+  clearTimeout(generateTimer);
+  generateTimer = setTimeout(() => {
+    if (state.photo1 || state.photo2) generateSheet();
+  }, 400);
+}
+
+function validateRows() {
+  const el1 = document.getElementById('rows1');
+  const el2 = document.getElementById('rows2');
+  let r1 = parseInt(el1.value) || 0;
+  let r2 = parseInt(el2.value) || 0;
+
+  // Hard cap: sum must not exceed 6
+  if (r1 + r2 > 6) {
+    // Clamp whichever was just changed — clamp r2 first if both over
+    if (r1 > 6) { r1 = 6; el1.value = r1; }
+    if (r1 + r2 > 6) { r2 = 6 - r1; el2.value = r2; }
+  }
+
+  // Also enforce individual min/max
+  if (r1 < 0) { r1 = 0; el1.value = 0; }
+  if (r2 < 0) { r2 = 0; el2.value = 0; }
+
+  // Update max attributes dynamically
+  el1.max = 6 - r2;
+  el2.max = 6 - r1;
+
+  const warn = document.getElementById('rowsWarning');
+  const hasP1 = !!(state.photo1 || state.cropped1 || state.aiBg1);
+  const hasP2 = !!(state.photo2 || state.cropped2 || state.aiBg2);
+  const eff1  = hasP1 ? r1 : 0;
+  const eff2  = hasP2 ? r2 : 0;
+  if (r1 + r2 === 0) {
+    warn.textContent = '⚠️ Kam se kam 1 row chahiye!';
+  } else if (!hasP1 && r1 > 0) {
+    warn.textContent = `ℹ️ Photo 1 upload nahi — rows1 ignore hongi`;
+  } else if (!hasP2 && r2 > 0) {
+    warn.textContent = `ℹ️ Photo 2 upload nahi — rows2 ignore hongi`;
+  } else {
+    warn.textContent = eff1 + eff2 > 0 ? `✅ ${eff1+eff2} rows generate hongi` : '';
+  }
+}
+
+function generateSheet() {
+  const img1 = state.aiBg1 || state.cropped1 || state.photo1;
+  const img2 = state.aiBg2 || state.cropped2 || state.photo2;
+  
+  if (!img1 && !img2) { setStatus('Photo upload karein pehle!'); return; }
+
+  showProgress(true);
+  setStatus('⚡ Sheet generate ho raha hai...');
+
+  setTimeout(() => {
+    try {
+      const phW = parseInt(document.getElementById('photoW').value) || 390;
+      const phH = parseInt(document.getElementById('photoH').value) || 480;
+      const startY = parseInt(document.getElementById('startY').value) || 40;
+      const rowGap = parseInt(document.getElementById('rowGap').value) || 60;
+      const rows1 = Math.max(0, parseInt(document.getElementById('rows1').value)||0);
+      const rows2 = Math.max(0, parseInt(document.getElementById('rows2').value)||0);
+      const borderOn = document.getElementById('borderOn').checked;
+      const borderThick = parseInt(document.getElementById('borderThick').value)||3;
+      const borderColor = document.getElementById('borderColor').value;
+      const cropMarksOn = document.getElementById('cropMarksOn').checked;
+
+      // Note: effectiveRows check is done above already
+
+      // Dynamic X positions based on current photo width
+      const xPositions = calcXPos(phW);
+
+      const canvas = document.createElement('canvas');
+      canvas.width = CANVAS_W; canvas.height = CANVAS_H;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+
+      // Build row plan — only include rows for uploaded photos
+      const effectiveRows1 = img1 ? rows1 : 0;
+      const effectiveRows2 = img2 ? rows2 : 0;
+      if (effectiveRows1 + effectiveRows2 === 0) {
+        setStatus('Photo upload karein pehle!'); showProgress(false); return;
+      }
+      const rowPlan = [];
+      let ri = 0;
+      for(let i=0;i<effectiveRows1;i++){rowPlan.push({y:startY+ri*(phH+rowGap),src:1});ri++;}
+      for(let i=0;i<effectiveRows2;i++){rowPlan.push({y:startY+ri*(phH+rowGap),src:2});ri++;}
+
+      // Prepare images with background
+      const src1canvas = img1 ? preparePhoto(img1, phW, phH) : null;
+      const src2canvas = img2 ? preparePhoto(img2, phW, phH) : null;
+
+      // Draw photos
+      for (const {y, src} of rowPlan) {
+        const srcC = src===1 ? src1canvas : src2canvas;
+        if (!srcC) continue;
+        for (const x of xPositions) {
+          ctx.drawImage(srcC, x, y, phW, phH);
+        }
+      }
+
+      // Borders
+      if (borderOn) {
+        ctx.strokeStyle = borderColor;
+        ctx.lineWidth = borderThick;
+        for (const {y} of rowPlan) {
+          for (const x of xPositions) {
+            ctx.strokeRect(x+borderThick/2, y+borderThick/2, phW-borderThick, phH-borderThick);
+          }
+        }
+      }
+
+      // Crop marks
+      if (cropMarksOn) {
+        ctx.strokeStyle = '#555555';
+        ctx.lineWidth = 2;
+        const ml=30, mg=5;
+        for (const {y} of rowPlan) {
+          for (const x of xPositions) {
+            const x0=x,y0=y,x1=x+phW,y1=y+phH;
+            // TL
+            ctx.beginPath();ctx.moveTo(x0-mg-ml,y0);ctx.lineTo(x0-mg,y0);ctx.stroke();
+            ctx.beginPath();ctx.moveTo(x0,y0-mg-ml);ctx.lineTo(x0,y0-mg);ctx.stroke();
+            // TR
+            ctx.beginPath();ctx.moveTo(x1+mg,y0);ctx.lineTo(x1+mg+ml,y0);ctx.stroke();
+            ctx.beginPath();ctx.moveTo(x1,y0-mg-ml);ctx.lineTo(x1,y0-mg);ctx.stroke();
+            // BL
+            ctx.beginPath();ctx.moveTo(x0-mg-ml,y1);ctx.lineTo(x0-mg,y1);ctx.stroke();
+            ctx.beginPath();ctx.moveTo(x0,y1+mg);ctx.lineTo(x0,y1+mg+ml);ctx.stroke();
+            // BR
+            ctx.beginPath();ctx.moveTo(x1+mg,y1);ctx.lineTo(x1+mg+ml,y1);ctx.stroke();
+            ctx.beginPath();ctx.moveTo(x1,y1+mg);ctx.lineTo(x1,y1+mg+ml);ctx.stroke();
+          }
+        }
+      }
+
+      // ── PHOTO LABEL — per slot (text INSIDE border, bottom of photo) ──
+      const labelOn1 = document.getElementById('labelOn1').checked;
+      const labelOn2 = document.getElementById('labelOn2').checked;
+      if (labelOn1 || labelOn2) {
+        const border = borderOn ? borderThick : 0;
+
+        for (const {y, src} of rowPlan) {
+          const isOn = src === 1 ? labelOn1 : labelOn2;
+          if (!isOn) continue;
+
+          const n        = src;
+          const line1    = document.getElementById(`label${n}Line1`).value.trim();
+          const line2    = document.getElementById(`label${n}Line2`).value.trim();
+          const fontSize = parseInt(document.getElementById(`label${n}FontSize`).value) || 22;
+          const txtColor = document.getElementById(`label${n}Color`).value || '#000000';
+          const bgOn     = document.getElementById(`label${n}BgOn`).checked;
+          const bgCol    = document.getElementById(`label${n}BgColor`).value || '#ffffff';
+
+          const lineH = fontSize + 4;
+          const lines = [line1, line2].filter(Boolean);
+          if (!lines.length) continue;
+
+          const padX = 10, padY = 6;
+          const boxH = lines.length * lineH + padY * 2;
+
+          ctx.font = `bold ${fontSize}px Arial, sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'top';
+
+          for (const x of xPositions) {
+            const innerX = x + border;
+            const innerW = phW - border * 2;
+            const boxY   = y + phH - border - boxH;
+
+            if (bgOn) {
+              ctx.fillStyle = bgCol;
+              ctx.fillRect(innerX, boxY, innerW, boxH);
+            }
+
+            ctx.fillStyle = txtColor;
+            lines.forEach((txt, i) => {
+              ctx.fillText(txt, innerX + innerW / 2, boxY + padY + i * lineH, innerW - padX * 2);
+            });
+          }
+        }
+      }
+
+      state.previewSheet = canvas;
+      renderPreview();
+      showProgress(false);
+
+      // Enable save buttons
+      ['btnSaveJPG','btnSavePNG','btnSavePDF','btnPrint'].forEach(id=>document.getElementById(id).disabled=false);
+      setStatus(`✅ Sheet ready! ${xPositions.length} photos/row × ${effectiveRows1+effectiveRows2} rows — Save karein`);
+
+    } catch(err) {
+      showProgress(false);
+      setStatus(`Error: ${err.message}`);
+    }
+  }, 50);
+}
+
+function preparePhoto(img, phW, phH) {
+  const c = document.createElement('canvas');
+  c.width=phW; c.height=phH;
+  const ctx=c.getContext('2d');
+
+  // Apply background
+  const bgMode = state.bgMode;
+  if (bgMode==='color') {
+    ctx.fillStyle = document.getElementById('bgColor').value;
+    ctx.fillRect(0,0,phW,phH);
+  } else if (bgMode==='white') {
+    ctx.fillStyle='#ffffff'; ctx.fillRect(0,0,phW,phH);
+  } else if (bgMode==='blue') {
+    ctx.fillStyle='#5b8cdb'; ctx.fillRect(0,0,phW,phH);
+  } else if (bgMode==='gray') {
+    ctx.fillStyle='#cccccc'; ctx.fillRect(0,0,phW,phH);
+  } else {
+    ctx.fillStyle='#ffffff'; ctx.fillRect(0,0,phW,phH);
+  }
+  ctx.drawImage(img, 0, 0, phW, phH);
+  return c;
+}
+
+// ========================
+// PREVIEW RENDERING
+// ========================
+let currentZoomIdx = 6; // Default 67%
+const ZOOM_STEPS = [0.10,0.15,0.20,0.25,0.33,0.50,0.67,0.75,1.0,1.25,1.50,2.0];
+
+function renderPreview() {
+  if (!state.previewSheet) return;
+  const wrap = document.getElementById('canvasWrap');
+  const inner = document.getElementById('canvasWrapInner');
+  const canvas = document.getElementById('previewCanvas');
+  document.getElementById('emptyState').style.display='none';
+  canvas.style.display='block';
+
+  let ratio;
+  if (currentZoomIdx === null) {
+    const wrapW = wrap.clientWidth - 40;
+    const wrapH = wrap.clientHeight - 40;
+    ratio = Math.min(wrapW/CANVAS_W, wrapH/CANVAS_H) * 0.92;
+    document.getElementById('zoomLabel').textContent='Fit';
+    // In fit mode, center the canvas
+    inner.style.minWidth = '100%';
+    inner.style.minHeight = '100%';
+    inner.style.alignItems = 'center';
+    inner.style.justifyContent = 'center';
+  } else {
+    ratio = ZOOM_STEPS[currentZoomIdx];
+    document.getElementById('zoomLabel').textContent=`${Math.round(ratio*100)}%`;
+    // In zoom mode, allow scrolling — inner should be at least the canvas size
+    inner.style.minWidth = '';
+    inner.style.minHeight = '';
+    inner.style.alignItems = 'flex-start';
+    inner.style.justifyContent = 'flex-start';
+  }
+
+  const pw = Math.round(CANVAS_W*ratio);
+  const ph = Math.round(CANVAS_H*ratio);
+  canvas.width=pw; canvas.height=ph;
+  canvas.getContext('2d').drawImage(state.previewSheet, 0, 0, pw, ph);
+}
+
+function zoomIn() {
+  if (currentZoomIdx===null) currentZoomIdx=6;
+  else if (currentZoomIdx<ZOOM_STEPS.length-1) currentZoomIdx++;
+  renderPreview();
+}
+function zoomOut() {
+  if (currentZoomIdx===null) currentZoomIdx=6;
+  else if (currentZoomIdx>0) currentZoomIdx--;
+  renderPreview();
+}
+function zoomFit() { currentZoomIdx=null; renderPreview(); }
+
+// Pan
+const cvs = document.getElementById('previewCanvas');
+cvs.onmousedown = e => { state.panning=true; state.panStart={x:e.clientX,y:e.clientY}; const w=document.getElementById('canvasWrap'); state.scrollStart={x:w.scrollLeft,y:w.scrollTop}; };
+cvs.onmousemove = e => { if(!state.panning)return; const w=document.getElementById('canvasWrap'); w.scrollLeft=state.scrollStart.x-(e.clientX-state.panStart.x); w.scrollTop=state.scrollStart.y-(e.clientY-state.panStart.y); };
+cvs.onmouseup = ()=>{ state.panning=false; };
+cvs.onmouseleave = ()=>{ state.panning=false; };
+
+window.addEventListener('resize', ()=>{ if(state.previewSheet) renderPreview(); });
+
+// ========================
+// SAVE
+// ========================
+function saveSheet(fmt) {
+  if (!state.previewSheet) { alert('Pehle sheet generate karein!'); return; }
+  
+  const dpi = parseInt(document.getElementById('photoDPI')?.value) || 300;
+  const link = document.createElement('a');
+  const filename = `passport_sheet_6photo.${fmt}`;
+
+  if (fmt === 'jpg') {
+    // Embed DPI in JPG via JFIF/EXIF
+    const rawData = state.previewSheet.toDataURL('image/jpeg', 0.97);
+    const withDpi = embedDpiJPG(rawData, dpi);
+    link.href = withDpi;
+  } else if (fmt === 'png') {
+    // Embed DPI in PNG via pHYs chunk
+    const rawData = state.previewSheet.toDataURL('image/png');
+    const withDpi = embedDpiPNG(rawData, dpi);
+    link.href = withDpi;
+  } else if (fmt === 'pdf') {
+    const imgData = state.previewSheet.toDataURL('image/jpeg', 0.97);
+    savePDF(imgData);
+    return;
+  }
+  
+  link.download = filename;
+  link.click();
+  setStatus(`✅ ${fmt.toUpperCase()} file save ho gayi! (${dpi} DPI)`);
+}
+
+// Embed DPI into PNG by inserting pHYs chunk
+function embedDpiPNG(dataUrl, dpi) {
+  try {
+    const ppm = Math.round(dpi / 0.0254); // pixels per metre
+    const b64 = dataUrl.split(',')[1];
+    const bin = atob(b64);
+    const arr = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+
+    // Build pHYs chunk: 4 bytes X ppm, 4 bytes Y ppm, 1 byte unit (1=metre)
+    const pHYs = new Uint8Array(4 + 4 + 4 + 9 + 4); // length + 'pHYs' + data + crc
+    const view = new DataView(pHYs.buffer);
+    view.setUint32(0, 9, false); // data length = 9
+    pHYs[4] = 0x70; pHYs[5] = 0x48; pHYs[6] = 0x59; pHYs[7] = 0x73; // 'pHYs'
+    view.setUint32(8, ppm, false);
+    view.setUint32(12, ppm, false);
+    pHYs[16] = 1; // unit = metre
+    // CRC over 'pHYs' + data (bytes 4..16)
+    const crc = pngCRC(pHYs.slice(4, 17));
+    view.setUint32(17, crc, false);
+
+    // Insert pHYs after PNG signature (8) + IHDR chunk (4+4+13+4 = 25) = byte 33
+    const insertAt = 33;
+    const out = new Uint8Array(arr.length + pHYs.length);
+    out.set(arr.slice(0, insertAt));
+    out.set(pHYs, insertAt);
+    out.set(arr.slice(insertAt), insertAt + pHYs.length);
+
+    let outBin = '';
+    for (let i = 0; i < out.length; i++) outBin += String.fromCharCode(out[i]);
+    return 'data:image/png;base64,' + btoa(outBin);
+  } catch(e) {
+    console.warn('PNG DPI embed failed:', e);
+    return dataUrl;
+  }
+}
+
+function pngCRC(buf) {
+  const table = pngCRCTable();
+  let c = 0xFFFFFFFF;
+  for (let i = 0; i < buf.length; i++) {
+    c = table[(c ^ buf[i]) & 0xFF] ^ (c >>> 8);
+  }
+  return (c ^ 0xFFFFFFFF) >>> 0;
+}
+
+function pngCRCTable() {
+  if (window._pngCRCTable) return window._pngCRCTable;
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = (c & 1) ? 0xEDB88320 ^ (c >>> 1) : c >>> 1;
+    t[n] = c;
+  }
+  return (window._pngCRCTable = t);
+}
+
+// Embed DPI into JPG by patching JFIF APP0 density values
+function embedDpiJPG(dataUrl, dpi) {
+  try {
+    const b64 = dataUrl.split(',')[1];
+    const bin = atob(b64);
+    const arr = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+    const view = new DataView(arr.buffer);
+
+    // Find JFIF APP0 marker: FF E0
+    if (arr[0]===0xFF && arr[1]===0xD8 && arr[2]===0xFF && arr[3]===0xE0) {
+      // JFIF APP0: units byte at offset 11, Xdensity at 12, Ydensity at 14
+      arr[11] = 1; // units = DPI
+      view.setUint16(12, dpi, false);
+      view.setUint16(14, dpi, false);
+    }
+
+    let outBin = '';
+    for (let i = 0; i < arr.length; i++) outBin += String.fromCharCode(arr[i]);
+    return 'data:image/jpeg;base64,' + btoa(outBin);
+  } catch(e) {
+    console.warn('JPG DPI embed failed:', e);
+    return dataUrl;
+  }
+}
+
+function savePDF(imgData) {
+  // Load jsPDF dynamically
+  if (window.jspdf) {
+    doPDF(imgData);
+  } else {
+    const script = document.createElement('script');
+    script.src = 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js';
+    script.onload = () => doPDF(imgData);
+    script.onerror = () => {
+      // Fallback: open image in new tab for printing as PDF
+      const win = window.open();
+      win.document.write(`<img src="${imgData}" style="width:100%"><script>window.print();<\/script>`);
+      setStatus('PDF: Naya tab mein print karein as PDF');
+    };
+    document.head.appendChild(script);
+  }
+}
+
+function doPDF(imgData) {
+  try {
+    const { jsPDF } = window.jspdf;
+    const doc = new jsPDF({ orientation:'portrait', unit:'mm', format:'a4' });
+    doc.addImage(imgData, 'JPEG', 0, 0, 210, 297);
+    doc.save('passport_sheet_6photo.pdf');
+    setStatus('✅ PDF save ho gayi!');
+  } catch(e) {
+    setStatus('PDF error: ' + e.message);
+  }
+}
+
+// ========================
+// PHOTOSHOP 2025 STYLE AI BG REMOVE
+// @xenova/transformers v2 + briaai/RMBG-1.4
+// ========================
+
+async function removeBackgroundPS(slot) {
+  const srcImg = slot === 1 ? (state.cropped1 || state.photo1) : (state.cropped2 || state.photo2);
+  if (!srcImg) { alert(`Photo ${slot} pehle upload karein!`); return; }
+
+  const btn      = document.getElementById(`btnAIBG${slot}`);
+  const statusEl = document.getElementById(`aiStatus${slot}`);
+  const overlay  = document.getElementById('psLoadingOverlay');
+  const bar      = document.getElementById('psLoadingBar');
+  const msg      = document.getElementById('psLoadingMsg');
+  const sub      = document.getElementById('psLoadingSub');
+
+  btn.disabled = true;
+  overlay.classList.add('show');
+  bar.style.width = '5%';
+  msg.textContent = 'AI Model prepare ho raha hai...';
+  sub.textContent = 'Pehli baar ~60 sec lagenge (model ~80MB) • Baad mein fast';
+
+  // Start elapsed timer
+  const timerEl = document.getElementById('psLoadingTimer');
+  let elapsedSec = 0;
+  if (timerEl) timerEl.textContent = '⏱ 0 seconds';
+  const timerInterval = setInterval(() => {
+    elapsedSec++;
+    if (timerEl) timerEl.textContent = `⏱ ${elapsedSec} second${elapsedSec === 1 ? '' : 's'}`;
+  }, 1000);
+
+  try {
+    if (!window._psLoad) throw new Error('Module load nahi hua — file browser mein open karein (double-click).');
+
+    // Load model
+    if (!window._psReady) {
+      await window._psLoad((pct, label) => {
+        bar.style.width = pct + '%';
+        msg.textContent = label;
+      });
+    }
+
+    bar.style.width = '72%';
+    msg.textContent = '🧠 Background detect ho raha hai...';
+    sub.textContent = 'Baal, skin, kapde — sab precisely cut ho rahe hain';
+
+    // Run removal — returns HTMLImageElement with transparent BG
+    const resultImg = await window._psRemoveBg(srcImg);
+
+    bar.style.width = '100%';
+
+    // Store raw transparent
+    if (slot === 1) { state._rawBg1 = resultImg; state.aiBg1 = resultImg; }
+    else            { state._rawBg2 = resultImg; state.aiBg2 = resultImg; }
+
+    // Apply chosen BG color
+    const bgColor = getBgColorForSlot(slot);
+    const withBg  = await applyNewBackground(resultImg, bgColor);
+    if (slot === 1) state.aiBg1 = withBg;
+    else            state.aiBg2 = withBg;
+
+    showThumb(slot, withBg);
+    document.getElementById(`bgPanel${slot}`).style.display = 'block';
+    setAiStatus(statusEl, 'success', '✅ PS Background Remove — Perfect! Neeche color badlo 👇');
+    setStatus(`Photo ${slot} — Photoshop AI BG Remove complete!`);
+    triggerGenerate();
+
+  } catch (err) {
+    setAiStatus(statusEl, 'error', `❌ ${err.message}`);
+    setStatus('BG Remove failed: ' + err.message);
+    console.error('[PS BG Remove]', err);
+  } finally {
+    clearInterval(timerInterval);
+    btn.disabled = false;
+    btn.innerHTML = '✨ PS Remove Background';
+    setTimeout(() => { overlay.classList.remove('show'); bar.style.width = '0%'; }, 700);
+  }
+}
+
+// ========================
+// HELPERS
+// ========================
+function setStatus(msg) {
+  document.getElementById('statusBar').textContent = msg;
+}
+function setAiStatus(el, type, msg) {
+  el.className = `ai-status ${type}`;
+  el.textContent = msg;
+}
+function showProgress(show) {
+  document.getElementById('progressBar').style.display = show ? 'block' : 'none';
+}
+
+// ========================
+// COLLAPSIBLE CARDS
+// ========================
+function toggleCard(id) {
+  const body = document.getElementById(id);
+  const tog  = document.getElementById('tog-' + id);
+  if (!body) return;
+  const isCollapsed = body.classList.contains('collapsed');
+  body.classList.toggle('collapsed', !isCollapsed);
+  if (tog) tog.classList.toggle('collapsed', !isCollapsed);
+}
+
+// Show/hide label fields when checkbox toggled
+function toggleLabelFields(slot) {
+  const on = document.getElementById(`labelOn${slot}`).checked;
+  document.getElementById(`labelFields${slot}`).style.display = on ? 'block' : 'none';
+  triggerGenerate();
+}
+
+// ========================
+// PRINT SHEET
+// ========================
+function printSheet() {
+  if (!state.previewSheet) { alert('Pehle sheet generate karein!'); return; }
+  // Set canvas to full resolution before printing
+  const printCanvas = document.getElementById('previewCanvas');
+  const origW = printCanvas.width, origH = printCanvas.height;
+  // Scale to full size
+  printCanvas.width  = CANVAS_W;
+  printCanvas.height = CANVAS_H;
+  printCanvas.getContext('2d').drawImage(state.previewSheet, 0, 0, CANVAS_W, CANVAS_H);
+  window.print();
+  // Restore preview size after print dialog
+  setTimeout(() => { renderPreview(); }, 500);
+}
+
+// ========================
+// SAVE / LOAD DEFAULTS
+// Uses URL hash (100% reliable on file://) + localStorage backup
+// ========================
+const DEFAULTS_KEY = 'passport_sheet_defaults_v20';
+
+function getSettingsObj() {
+  return {
+    rows1:       document.getElementById('rows1').value,
+    rows2:       document.getElementById('rows2').value,
+    photoW:      document.getElementById('photoW').value,
+    photoH:      document.getElementById('photoH').value,
+    startY:      document.getElementById('startY').value,
+    rowGap:      document.getElementById('rowGap').value,
+    borderOn:    document.getElementById('borderOn').checked,
+    borderThick: document.getElementById('borderThick').value,
+    borderColor: document.getElementById('borderColor').value,
+    cropMarksOn: document.getElementById('cropMarksOn').checked,
+    bgMode:      state.bgMode,
+    bgColor:     document.getElementById('bgColor').value,
+  };
+}
+
+function applySettingsObj(d) {
+  if (!d) return;
+  const setV = (id, val) => {
+    const el = document.getElementById(id);
+    if (el && val !== undefined && val !== null) el.value = val;
+  };
+  const setC = (id, val) => {
+    const el = document.getElementById(id);
+    if (el && val !== undefined && val !== null) el.checked = (val === true || val === 'true');
+  };
+  setV('rows1', d.rows1);      setV('rows2', d.rows2);
+  setV('photoW', d.photoW);    setV('photoH', d.photoH);
+  setV('startY', d.startY);    setV('rowGap', d.rowGap);
+  setV('borderThick', d.borderThick);
+  setV('borderColor', d.borderColor);
+  setV('bgColor', d.bgColor);
+  setC('borderOn', d.borderOn);
+  setC('cropMarksOn', d.cropMarksOn);
+  if (d.bgMode) setBgMode(d.bgMode);
+  validateRows();   // refresh warning after applying
+}
+
+function encodeSettings(d) {
+  try { return btoa(unescape(encodeURIComponent(JSON.stringify(d)))); }
+  catch(e) { return null; }
+}
+
+function decodeSettings(str) {
+  try { return JSON.parse(decodeURIComponent(escape(atob(str)))); }
+  catch(e) { return null; }
+}
+
+function flashBtn(msg, color) {
+  const btn = document.getElementById('btnSaveDef');
+  if (!btn) return;
+  const orig = btn.innerHTML;
+  btn.innerHTML = msg;
+  btn.style.background = color;
+  setTimeout(() => { btn.innerHTML = orig; btn.style.background = ''; }, 2200);
+}
+
+// ── Save: URL hash + localStorage (no file download) ──
+function saveDefaults() {
+  const d = getSettingsObj();
+  const encoded = encodeSettings(d);
+
+  // 1. URL hash — survives F5 / Ctrl+R reload, works on file://
+  if (encoded) {
+    try { history.replaceState(null, '', '#' + encoded); } catch(e) {}
+  }
+
+  // 2. localStorage — extra backup (works when file path stays the same)
+  try { localStorage.setItem(DEFAULTS_KEY, JSON.stringify(d)); } catch(e) {}
+
+  setStatus('✅ Settings save ho gayi! Reload karne par bhi rahegi.');
+  flashBtn('✅ Saved!', '#059669');
+}
+
+// ── Load on page open: URL hash → localStorage ──
+function loadDefaults() {
+  // Priority 1: URL hash (most reliable)
+  const hash = window.location.hash.slice(1);
+  if (hash) {
+    const d = decodeSettings(hash);
+    if (d) {
+      applySettingsObj(d);
+      // Sync to localStorage too
+      try { localStorage.setItem(DEFAULTS_KEY, JSON.stringify(d)); } catch(e) {}
+      setStatus('📂 Saved defaults load ho gaye!');
+      return;
+    }
+  }
+
+  // Priority 2: localStorage fallback
+  try {
+    const raw = localStorage.getItem(DEFAULTS_KEY);
+    if (!raw) return;
+    const d = JSON.parse(raw);
+    applySettingsObj(d);
+    // Restore hash too
+    const encoded = encodeSettings(d);
+    if (encoded) {
+      try { history.replaceState(null, '', '#' + encoded); } catch(e) {}
+    }
+    setStatus('📂 Saved defaults load ho gaye!');
+  } catch(e) { /* ignore */ }
+}
+
+// ── Reset: clear both storages and hash ──
+function resetDefaults() {
+  try { history.replaceState(null, '', window.location.pathname + window.location.search); } catch(e) {}
+  try { localStorage.removeItem(DEFAULTS_KEY); } catch(e) {}
+  // Restore HTML defaults
+  document.getElementById('rows1').value = '1';
+  document.getElementById('rows2').value = '1';
+  document.getElementById('photoW').value = '390';
+  document.getElementById('photoH').value = '480';
+  if (document.getElementById('photoDPI')) document.getElementById('photoDPI').value = '300';
+  document.getElementById('startY').value = '50';
+  document.getElementById('rowGap').value = '50';
+  document.getElementById('borderOn').checked = true;
+  document.getElementById('borderThick').value = '5';
+  document.getElementById('borderColor').value = '#000000';
+  document.getElementById('cropMarksOn').checked = false;
+  setBgMode('none');
+  validateRows();
+  setStatus('🔄 Settings reset ho gayi!');
+  flashBtn('🔄 Reset!', '#9333ea');
+}
+
+
+// ========================
+// PHOTO PREVIEW
+// ========================
+function openPhotoPreview(slot) {
+  const img = slot === 1 ? state.photo1 : state.photo2;
+  if (!img) { 
+    alert(`Photo ${slot} pehle upload karein!`); 
+    return; 
+  }
+  document.getElementById('previewModalImg').src = img.src;
+  document.getElementById('previewModal').classList.add('show');
+}
+
+function closePhotoPreview() {
+  document.getElementById('previewModal').classList.remove('show');
+}
+
+// ========================
+// BACKGROUND MODE MODAL
+// ========================
+function openBgModeModal() {
+  document.getElementById('bgModeModal').classList.add('open');
+}
+
+function closeBgModeModal() {
+  document.getElementById('bgModeModal').classList.remove('open');
+}
+
+// ========================
+// ATM CARD SIZE
+// ATM card standard: 85.6mm × 54mm
+// At 96 DPI → 324 × 204 px (rounded)
+// At sheet scale (2480px wide A4 @ 300dpi) → proportionally mapped
+// We use 324×204 px as photo slot size (practical canvas unit)
+// ========================
+function applyATMCardSize() {
+  // ATM card proportions: 85.6 × 54 mm
+  // Canvas is A4 @ 300 DPI (2480×3508 px)
+  // 85.6mm × (300/25.4) = 1010 px
+  // 54mm   × (300/25.4) = 638 px
+  const atmW = 1010; // px — 85.6mm at 300dpi
+  const atmH = 638;  // px — 54mm at 300dpi
+
+  const wEl = document.getElementById('photoW');
+  const hEl = document.getElementById('photoH');
+  if (!wEl || !hEl) return;
+
+  // Expand the Photo Size card if collapsed
+  const sizeBody = document.getElementById('c-size');
+  if (sizeBody && sizeBody.classList.contains('collapsed')) {
+    toggleCard('c-size');
+  }
+
+  wEl.value = atmW;
+  hEl.value = atmH;
+
+  // Trigger regenerate
+  triggerGenerate();
+
+  // Show toast
+  const toast = document.getElementById('atmToast');
+  if (toast) {
+    toast.style.display = 'block';
+    clearTimeout(window._atmToastTimer);
+    window._atmToastTimer = setTimeout(() => { toast.style.display = 'none'; }, 3500);
+  }
+
+  setStatus('💳 ECI Card Size set: ' + atmW + '×' + atmH + ' px (85.6×54mm @ 300dpi)');
+}
+
+// ========================
+// PASSPORT SIZE
+// Standard Indian Passport: 35mm × 45mm
+// Canvas is A4 @ 300 DPI (2480×3508 px)
+// 35mm × (300/25.4) = 413 px
+// 45mm × (300/25.4) = 531 px
+// ========================
+function applyPassportSize() {
+  const ppW = 390; // px — passport photo width
+  const ppH = 480; // px — passport photo height
+
+  const wEl = document.getElementById('photoW');
+  const hEl = document.getElementById('photoH');
+  if (!wEl || !hEl) return;
+
+  // Expand the Photo Size card if collapsed
+  const sizeBody = document.getElementById('c-size');
+  if (sizeBody && sizeBody.classList.contains('collapsed')) {
+    toggleCard('c-size');
+  }
+
+  wEl.value = ppW;
+  hEl.value = ppH;
+
+  // Trigger regenerate
+  triggerGenerate();
+
+  // Show toast
+  const toast = document.getElementById('passportToast');
+  if (toast) {
+    toast.style.display = 'block';
+    clearTimeout(window._passportToastTimer);
+    window._passportToastTimer = setTimeout(() => { toast.style.display = 'none'; }, 3500);
+  }
+
+  setStatus('🛂 Passport Size set: ' + ppW + '×' + ppH + ' px (390×480)');
+}
+
+// ========================
+// THEME SWITCHER
+// ========================
+function setTheme(theme) {
+  document.body.classList.remove('theme-gray', 'theme-white');
+  document.getElementById('themeBtnDark').classList.remove('active');
+  document.getElementById('themeBtnGray').classList.remove('active');
+  document.getElementById('themeBtnWhite').classList.remove('active');
+
+  if (theme === 'gray') {
+    document.body.classList.add('theme-gray');
+    document.getElementById('themeBtnGray').classList.add('active');
+  } else if (theme === 'white') {
+    document.body.classList.add('theme-white');
+    document.getElementById('themeBtnWhite').classList.add('active');
+  } else {
+    document.getElementById('themeBtnDark').classList.add('active');
+  }
+  try { localStorage.setItem('passport_theme', theme); } catch(e) {}
+}
+
+// Load saved theme on startup
+(function() {
+  try {
+    const t = localStorage.getItem('passport_theme');
+    if (t && t !== 'dark') setTheme(t);
+  } catch(e) {}
+})();
+
+</script>
+</body>
+</html>
